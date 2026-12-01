@@ -114,15 +114,21 @@ export default function App() {
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        const mergedParsed = {
+        const resolvedParsedFlags = getResolvedFeatureFlags(parsed as SiteConfig);
+        const cleanParsedGrades = Array.isArray(parsed?.grades)
+          ? parsed.grades.map((g: any) => {
+              if (!g || typeof g !== 'object') return g;
+              const { platformFeatureFlags: _ignored, ...rest } = g;
+              return rest;
+            })
+          : DEFAULT_SITE_CONFIG.grades;
+        return {
           ...DEFAULT_SITE_CONFIG,
           ...parsed,
+          grades: cleanParsedGrades,
           adminEmails: DEFAULT_SITE_CONFIG.adminEmails,
           profileImageUrl: sanitizeProfileImageUrl(parsed?.profileImageUrl),
-        };
-        return {
-          ...mergedParsed,
-          featureFlags: getResolvedFeatureFlags(mergedParsed),
+          featureFlags: resolvedParsedFlags,
         };
       } catch {
         return DEFAULT_SITE_CONFIG;
@@ -715,14 +721,19 @@ export default function App() {
       (snap) => {
         if (snap.exists()) {
           const data = snap.data() as Partial<SiteConfig>;
-          const snapshotFlags = getResolvedFeatureFlags({
-            ...DEFAULT_SITE_CONFIG,
-            ...data,
-          } as SiteConfig);
+          const snapshotFlags = getResolvedFeatureFlags(data as SiteConfig);
+          const cleanGrades = Array.isArray(data.grades)
+            ? data.grades.map((g) => {
+                if (!g || typeof g !== 'object') return g;
+                const { platformFeatureFlags: _ignored, ...rest } = g;
+                return rest;
+              })
+            : undefined;
           setSiteConfig((prev) => ({
             ...DEFAULT_SITE_CONFIG,
             ...prev,
             ...data,
+            ...(cleanGrades ? { grades: cleanGrades } : {}),
             featureFlags: snapshotFlags,
             profileImageUrl: sanitizeProfileImageUrl(data.profileImageUrl ?? ''),
             adminEmails: prev.adminEmails || DEFAULT_SITE_CONFIG.adminEmails,
@@ -2043,8 +2054,16 @@ export default function App() {
           .filter(Boolean)
       )
     );
+    const cleanSanitizedGrades = Array.isArray(newConfig.grades)
+      ? newConfig.grades.map((g) => {
+          if (!g || typeof g !== 'object') return g;
+          const { platformFeatureFlags: _ignored, ...rest } = g;
+          return rest;
+        })
+      : newConfig.grades;
     const sanitized: SiteConfig = {
       ...newConfig,
+      ...(cleanSanitizedGrades ? { grades: cleanSanitizedGrades } : {}),
       adminEmails: preservedEmails,
       profileImageUrl: sanitizeProfileImageUrl(newConfig.profileImageUrl),
       featureFlags: getResolvedFeatureFlags(newConfig),

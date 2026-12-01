@@ -257,9 +257,20 @@ export const FeatureControlsTab: React.FC<FeatureControlsTabProps> = ({
     successText: string
   ) => {
     const previousConfig = { ...siteForm };
-    const nextConfig: SiteConfig = {
+    const baseMerged = {
       ...siteConfig,
       ...siteForm,
+    };
+    const cleanGrades = Array.isArray(baseMerged.grades)
+      ? baseMerged.grades.map((g) => {
+          if (!g || typeof g !== 'object') return g;
+          const { platformFeatureFlags: _ignored, ...rest } = g;
+          return rest;
+        })
+      : baseMerged.grades;
+    const nextConfig: SiteConfig = {
+      ...baseMerged,
+      ...(cleanGrades ? { grades: cleanGrades } : {}),
       featureFlags: nextFlags,
     };
 
