@@ -14,6 +14,7 @@
         "calligraphyFont": { "type": "string", "enum": ["Reem Kufi", "Aref Ruqaa", "Amiri", "Cairo"] },
         "bodyFont": { "type": "string", "enum": ["Cairo", "Tajawal", "Almarai"] },
         "primaryColor": { "type": "string", "maxLength": 30 },
+        "googleClientId": { "type": "string", "maxLength": 300 },
         "phone1": { "type": "string", "maxLength": 50 },
         "phone2": { "type": "string", "maxLength": 50 },
         "whatsappNumber": { "type": "string", "maxLength": 50 },

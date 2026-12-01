@@ -707,6 +707,52 @@ export async function savePublicSiteConfigToCloud(config: SiteConfig): Promise<v
       cleanPayload.grades = DEFAULT_GRADES;
     }
 
+    // Pre-flight validation mirroring isValidSiteConfig in firestore.rules
+    const invalidFields: string[] = [];
+    for (const k of Object.keys(cleanPayload)) {
+      if (!ALLOWED_SITE_CONFIG_KEYS.includes(k as keyof SiteConfig)) {
+        invalidFields.push(`unknown:${k}`);
+      }
+    }
+    if (!cleanPayload.teacherName || cleanPayload.teacherName.length > 150) {
+      invalidFields.push('teacherName');
+    }
+    if (!cleanPayload.teacherTitle || cleanPayload.teacherTitle.length > 150) {
+      invalidFields.push('teacherTitle');
+    }
+    if (cleanPayload.profileImageUrl.length > 2000) {
+      invalidFields.push('profileImageUrl');
+    }
+    if (!ALLOWED_CALLIGRAPHY_FONTS.includes(cleanPayload.calligraphyFont)) {
+      invalidFields.push('calligraphyFont');
+    }
+    if (!ALLOWED_BODY_FONTS.includes(cleanPayload.bodyFont)) {
+      invalidFields.push('bodyFont');
+    }
+    if (!Array.isArray(cleanPayload.grades) || cleanPayload.grades.length === 0 || !isPlainObject(cleanPayload.grades[0])) {
+      invalidFields.push('grades');
+    }
+    if (
+      cleanPayload.footerQuickLinks !== undefined &&
+      (!Array.isArray(cleanPayload.footerQuickLinks) || cleanPayload.footerQuickLinks.length > 20)
+    ) {
+      invalidFields.push('footerQuickLinks');
+    }
+    if (cleanPayload.featureFlags !== undefined) {
+      if (!isPlainObject(cleanPayload.featureFlags)) {
+        invalidFields.push('featureFlags');
+      } else {
+        for (const [fk, fv] of Object.entries(cleanPayload.featureFlags)) {
+          if (!ALLOWED_FEATURE_FLAG_KEYS.includes(fk as keyof PlatformFeatureFlags) || typeof fv !== 'boolean') {
+            invalidFields.push(`featureFlags.${fk}`);
+          }
+        }
+      }
+    }
+    if (invalidFields.length > 0) {
+      throw new Error(`SITE_CONFIG_PREFLIGHT_FAILED: ${invalidFields.join(', ')}`);
+    }
+
     await runWithAdminTokenRetry(async () => {
       await setDoc(doc(db, 'publicConfig', 'site'), {
         ...cleanPayload,
@@ -714,6 +760,19 @@ export async function savePublicSiteConfigToCloud(config: SiteConfig): Promise<v
       });
     });
   } catch (error) {
+    const details = extractFirestoreErrorDetails(error);
+    if (details.isPermissionDenied) {
+      let adminReadOk = false;
+      try {
+        const snap = await withTimeout(getDocFromServer(doc(db, 'adminConfig', 'settings')), 2000, null);
+        adminReadOk = Boolean(snap && snap.exists());
+      } catch {}
+      const diagError = new Error(
+        `${details.rawMessage} [adminRead=${adminReadOk}, keys=${ALLOWED_SITE_CONFIG_KEYS.length}]`
+      );
+      (diagError as { code?: string }).code = details.code || 'permission-denied';
+      handleFirestoreError(diagError, OperationType.WRITE, path);
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
