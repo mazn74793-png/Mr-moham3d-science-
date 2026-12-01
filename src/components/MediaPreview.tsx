@@ -11,6 +11,7 @@ import {
   Download,
 } from 'lucide-react';
 import { optimizeVideoStreamUrl, optimizeImageUrl, getVideoPosterUrl } from '../utils/mediaOptimizer';
+import { sanitizeMediaUrl } from '../utils/safeUrl';
 import { useLanguage } from '../context/LanguageContext';
 
 export type MediaKind = 'image' | 'video' | 'pdf' | 'doc';
@@ -39,14 +40,24 @@ export function detectMediaKind(url?: string, hint?: MediaKind): MediaKind {
 }
 
 function getYoutubeEmbed(url: string): string | null {
-  if (url.includes('youtube.com/embed/')) return url;
-  if (url.includes('youtube.com/watch?v=')) {
-    const id = url.split('v=')[1]?.split('&')[0];
-    return id ? `https://www.youtube-nocookie.com/embed/${id}?rel=0` : null;
-  }
-  if (url.includes('youtu.be/')) {
-    const id = url.split('youtu.be/')[1]?.split('?')[0];
-    return id ? `https://www.youtube-nocookie.com/embed/${id}?rel=0` : null;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    let id = '';
+    if (host.includes('youtube.com')) {
+      if (parsed.pathname.startsWith('/embed/')) {
+        id = parsed.pathname.split('/embed/')[1]?.split('/')[0] || '';
+      } else {
+        id = parsed.searchParams.get('v') || '';
+      }
+    } else if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
+      id = parsed.pathname.replace(/^\//, '').split('/')[0] || '';
+    }
+    if (id && /^[a-zA-Z0-9_-]{6,20}$/.test(id)) {
+      return `https://www.youtube-nocookie.com/embed/${id}?rel=0`;
+    }
+  } catch {
+    return null;
   }
   return null;
 }
@@ -71,11 +82,12 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
 }) => {
   const { lang } = useLanguage();
   const isEn = lang === 'en';
+  const safeUrl = sanitizeMediaUrl(url);
 
-  if (!isOpen || !url || url === '#') return null;
+  if (!isOpen || !safeUrl) return null;
 
-  const resolvedKind = detectMediaKind(url, kind);
-  const ytEmbed = resolvedKind === 'video' ? getYoutubeEmbed(url) : null;
+  const resolvedKind = detectMediaKind(safeUrl, kind);
+  const ytEmbed = resolvedKind === 'video' ? getYoutubeEmbed(safeUrl) : null;
 
   return (
     <div className="w-full bg-white dark:bg-slate-900 rounded-2xl border-2 border-teal-500/40 dark:border-teal-700/60 shadow-sm overflow-hidden flex flex-col animate-fade-in">
@@ -96,7 +108,7 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
 
         <div className="flex items-center gap-2 shrink-0">
           <a
-            href={url}
+            href={safeUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="px-3 py-1.5 rounded-xl bg-slate-200/80 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 transition-colors"
@@ -105,7 +117,7 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
             <span className="hidden sm:inline">{isEn ? 'Open Tab' : 'فتح في تبويب مستقل'}</span>
           </a>
           <a
-            href={url}
+            href={safeUrl}
             download
             target="_blank"
             rel="noopener noreferrer"
@@ -129,7 +141,7 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
       <div className="bg-slate-100 dark:bg-slate-950 flex flex-col items-center justify-center p-3 sm:p-5 min-h-[280px]">
         {resolvedKind === 'image' && (
           <img
-            src={optimizeImageUrl(url, 1440)}
+            src={optimizeImageUrl(safeUrl, 1440)}
             alt={title || (isEn ? 'Preview' : 'معاينة')}
             className="max-w-full max-h-[540px] rounded-xl object-contain shadow-md"
           />
@@ -148,8 +160,8 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
             </div>
           ) : (
             <video
-              src={optimizeVideoStreamUrl(url, 'fast')}
-              poster={getVideoPosterUrl(url)}
+              src={optimizeVideoStreamUrl(safeUrl, 'fast')}
+              poster={getVideoPosterUrl(safeUrl)}
               controls
               playsInline
               preload="auto"
@@ -160,7 +172,7 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
         {resolvedKind === 'pdf' && (
           <div className="w-full flex flex-col gap-2">
             <iframe
-              src={url}
+              src={safeUrl}
               title={title || 'PDF Preview'}
               className="w-full h-[540px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white"
             />
@@ -188,7 +200,7 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
               </p>
             </div>
             <a
-              href={url}
+              href={safeUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold"
@@ -219,11 +231,12 @@ export const InlineMediaPreview: React.FC<InlineMediaPreviewProps> = ({
   const { lang } = useLanguage();
   const isEn = lang === 'en';
   const [isExpanded, setIsExpanded] = useState(false);
+  const safeUrl = sanitizeMediaUrl(url);
 
-  if (!url || url === '#') return null;
+  if (!safeUrl) return null;
 
-  const resolvedKind = detectMediaKind(url, kind);
-  const ytEmbed = resolvedKind === 'video' ? getYoutubeEmbed(url) : null;
+  const resolvedKind = detectMediaKind(safeUrl, kind);
+  const ytEmbed = resolvedKind === 'video' ? getYoutubeEmbed(safeUrl) : null;
 
   return (
     <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden shadow-xs">
@@ -236,7 +249,7 @@ export const InlineMediaPreview: React.FC<InlineMediaPreviewProps> = ({
         </span>
         <div className="flex items-center gap-1.5 shrink-0">
           <a
-            href={url}
+            href={safeUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="px-2 py-1 rounded-lg bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold flex items-center gap-1"
@@ -265,7 +278,7 @@ export const InlineMediaPreview: React.FC<InlineMediaPreviewProps> = ({
             className="w-full flex justify-center bg-slate-50 dark:bg-slate-950 rounded-xl overflow-hidden cursor-pointer"
           >
             <img
-              src={optimizeImageUrl(url, isExpanded ? 1440 : 800)}
+              src={optimizeImageUrl(safeUrl, isExpanded ? 1440 : 800)}
               alt={title || (isEn ? 'Image preview' : 'معاينة الصورة')}
               loading="lazy"
               decoding="async"
@@ -289,8 +302,8 @@ export const InlineMediaPreview: React.FC<InlineMediaPreviewProps> = ({
             </div>
           ) : (
             <video
-              src={optimizeVideoStreamUrl(url, 'fast')}
-              poster={getVideoPosterUrl(url)}
+              src={optimizeVideoStreamUrl(safeUrl, 'fast')}
+              poster={getVideoPosterUrl(safeUrl)}
               controls
               playsInline
               preload="metadata"
@@ -303,7 +316,7 @@ export const InlineMediaPreview: React.FC<InlineMediaPreviewProps> = ({
         {resolvedKind === 'pdf' && (
           <div className="space-y-2">
             <iframe
-              src={url}
+              src={safeUrl}
               title={title || (isEn ? 'PDF preview' : 'معاينة PDF')}
               className={`w-full ${
                 isExpanded ? 'h-[540px]' : compact ? 'h-48' : 'h-72'
@@ -321,7 +334,7 @@ export const InlineMediaPreview: React.FC<InlineMediaPreviewProps> = ({
               </span>
             </div>
             <a
-              href={url}
+              href={safeUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="px-3 py-1.5 rounded-lg bg-teal-600 text-white text-[11px] font-bold shrink-0"

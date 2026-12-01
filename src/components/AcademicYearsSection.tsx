@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   GraduationCap,
   ArrowLeft,
@@ -43,21 +43,25 @@ export const AcademicYearsSection: React.FC<AcademicYearsSectionProps> = ({
   attachments = [],
   onSelectGrade,
 }) => {
-  const resolvedGrades = getResolvedGrades(siteConfig);
-  const GRADES_DATA: GradeCardData[] = resolvedGrades.map((card) => ({
-    grade: card.id,
-    badgeAr: card.badgeAr,
-    badgeEn: card.badgeEn || card.badgeAr,
-    yearLabelAr: card.yearLabelAr || 'دفعة 2026',
-    yearLabelEn: card.yearLabelEn || 'Class of 2026',
-    titleAr: card.titleAr,
-    titleEn: card.titleEn || card.titleAr,
-    descriptionAr: card.descAr,
-    descriptionEn: card.descEn || card.descAr,
-    topicsAr: card.topicsAr || [],
-    topicsEn: card.topicsEn || [],
-    isPopular: card.isPopular,
-  }));
+  const resolvedGrades = useMemo(() => getResolvedGrades(siteConfig), [siteConfig]);
+  const GRADES_DATA: GradeCardData[] = useMemo(
+    () =>
+      resolvedGrades.map((card) => ({
+        grade: card.id,
+        badgeAr: card.badgeAr,
+        badgeEn: card.badgeEn || card.badgeAr,
+        yearLabelAr: card.yearLabelAr || 'دفعة 2026',
+        yearLabelEn: card.yearLabelEn || 'Class of 2026',
+        titleAr: card.titleAr,
+        titleEn: card.titleEn || card.titleAr,
+        descriptionAr: card.descAr,
+        descriptionEn: card.descEn || card.descAr,
+        topicsAr: card.topicsAr || [],
+        topicsEn: card.topicsEn || [],
+        isPopular: card.isPopular,
+      })),
+    [resolvedGrades]
+  );
 
   const [currentIndex, setCurrentIndex] = useState(() => {
     const popularIdx = GRADES_DATA.findIndex((g) => g.isPopular);

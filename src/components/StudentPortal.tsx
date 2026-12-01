@@ -74,6 +74,7 @@ import {
   getLecturePrerequisiteDetails,
 } from '../utils/units';
 import { buildWhatsAppSupportUrl } from '../utils/whatsapp';
+import { sanitizeMediaUrl } from '../utils/safeUrl';
 
 interface StudentPortalProps {
   currentUser: UserProfile | null;
@@ -118,7 +119,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 }) => {
   const { lang, isRtl } = useLanguage();
   const featureFlags = getResolvedFeatureFlags(siteConfig);
-  const resolvedGrades = getResolvedGrades(siteConfig);
+  const resolvedGrades = React.useMemo(() => getResolvedGrades(siteConfig), [siteConfig]);
   const adminEmailList = (siteConfig?.adminEmails || ['mizoo2y2@gmail.com']).map((e) =>
     e.toLowerCase().trim()
   );
@@ -223,6 +224,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   };
 
   const videoTimeGetterRef = React.useRef<() => number>(() => 0);
+  const registerVideoTimeGetter = React.useCallback((fn: () => number) => {
+    videoTimeGetterRef.current = fn;
+  }, []);
 
   const filteredLectures = React.useMemo(
     () =>
@@ -260,15 +264,25 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     return out;
   }, [gradeUnits, filteredLectures]);
 
-  const filteredQuizzes = quizzes.filter((q) => q.grade === selectedGrade);
-  const filteredAttachments = attachments.filter((a) => a.grade === selectedGrade);
+  const filteredQuizzes = React.useMemo(
+    () => quizzes.filter((q) => q.grade === selectedGrade),
+    [quizzes, selectedGrade]
+  );
+  const filteredAttachments = React.useMemo(
+    () => attachments.filter((a) => a.grade === selectedGrade),
+    [attachments, selectedGrade]
+  );
 
-  const visibleNotifications = notifications
-    .filter((n) => n.active && (n.grade === 'all' || n.grade === selectedGrade))
-    .sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      return (b.dateAdded || '').localeCompare(a.dateAdded || '');
-    });
+  const visibleNotifications = React.useMemo(
+    () =>
+      notifications
+        .filter((n) => n.active && (n.grade === 'all' || n.grade === selectedGrade))
+        .sort((a, b) => {
+          if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+          return (b.dateAdded || '').localeCompare(a.dateAdded || '');
+        }),
+    [notifications, selectedGrade]
+  );
 
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>(() => {
     try {
@@ -312,9 +326,20 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     (n) => !readNotificationIds.includes(n.id)
   ).length;
 
-  const [activeLecture, setActiveLecture] = useState<Lecture | null>(
-    orderedGradeLectures[0] || filteredLectures[0] || lectures[0] || null
+  const [selectedLectureId, setSelectedLectureId] = useState<string | null>(
+    () => (orderedGradeLectures[0] || filteredLectures[0] || lectures[0])?.id || null
   );
+  const activeLecture = React.useMemo(
+    () =>
+      (selectedLectureId ? orderedGradeLectures.find((l) => l.id === selectedLectureId) : null) ||
+      orderedGradeLectures[0] ||
+      filteredLectures[0] ||
+      null,
+    [selectedLectureId, orderedGradeLectures, filteredLectures]
+  );
+  const setActiveLecture = React.useCallback((lec: Lecture | null) => {
+    setSelectedLectureId(lec ? lec.id : null);
+  }, []);
   const [activeQuiz, setActiveQuiz] = useState<Quiz | null>(null);
   const [lecturePdfPreviewOpen, setLecturePdfPreviewOpen] = useState(false);
 
@@ -324,20 +349,24 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     }
   }, [featureFlags.enableQuizzes, activeQuiz]);
 
-  useEffect(() => {
-    onExamFocusModeChange?.(Boolean(activeQuiz));
-    return () => {
-      onExamFocusModeChange?.(false);
-    };
-  }, [activeQuiz, onExamFocusModeChange]);
+  const hasActiveQuiz = Boolean(activeQuiz);
+  const onExamFocusModeChangeRef = React.useRef(onExamFocusModeChange);
+  onExamFocusModeChangeRef.current = onExamFocusModeChange;
 
   useEffect(() => {
-    if (orderedGradeLectures.length > 0 && (!activeLecture || activeLecture.grade !== selectedGrade)) {
-      setActiveLecture(orderedGradeLectures[0]);
-    } else if (orderedGradeLectures.length === 0) {
-      setActiveLecture(null);
-    }
-  }, [selectedGrade, orderedGradeLectures, activeLecture]);
+    onExamFocusModeChangeRef.current?.(hasActiveQuiz);
+    return () => {
+      onExamFocusModeChangeRef.current?.(false);
+    };
+  }, [hasActiveQuiz]);
+
+  useEffect(() => {
+    const firstId = orderedGradeLectures[0]?.id || null;
+    setSelectedLectureId((prev) => {
+      if (prev && orderedGradeLectures.some((l) => l.id === prev)) return prev;
+      return firstId;
+    });
+  }, [selectedGrade, orderedGradeLectures]);
 
   // Pre-warm active and upcoming unlocked lecture streams for fast instant start
   useEffect(() => {
@@ -403,19 +432,25 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   );
 
   // Keep only the active/selected chapter expanded by default instead of dumping a long flat list
+  const activeLectureUnitId = activeLectureUnit?.id;
+  const firstGradeUnitId = gradeUnits[0]?.id;
   useEffect(() => {
     if (selectedUnitFilter !== 'all') {
-      setExpandedChapterIds({ [selectedUnitFilter]: true });
-    } else if (activeLectureUnit) {
       setExpandedChapterIds((prev) =>
-        Object.keys(prev).length === 0 ? { [activeLectureUnit.id]: true } : prev
+        prev[selectedUnitFilter] && Object.keys(prev).length === 1
+          ? prev
+          : { [selectedUnitFilter]: true }
       );
-    } else if (gradeUnits.length > 0) {
+    } else if (activeLectureUnitId) {
       setExpandedChapterIds((prev) =>
-        Object.keys(prev).length === 0 ? { [gradeUnits[0].id]: true } : prev
+        Object.keys(prev).length === 0 ? { [activeLectureUnitId]: true } : prev
+      );
+    } else if (firstGradeUnitId) {
+      setExpandedChapterIds((prev) =>
+        Object.keys(prev).length === 0 ? { [firstGradeUnitId]: true } : prev
       );
     }
-  }, [selectedUnitFilter, activeLectureUnit?.id, gradeUnits]);
+  }, [selectedUnitFilter, activeLectureUnitId, firstGradeUnitId]);
 
   const handleMarkWatched = (lecId: string) => {
     if (!currentUser) return;
@@ -459,7 +494,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   };
 
   const handleSubmitQuiz = () => {
-    if (!activeQuiz) return;
+    if (!activeQuiz || quizSubmitted) return;
     setQuizSubmitted(true);
 
     const score = calculateScore();
@@ -1237,9 +1272,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                               currentUser?.watchedLectureIds?.includes(activeLecture.id)
                             )}
                             onMarkWatched={handleMarkWatched}
-                            onRegisterTimeGetter={(fn) => {
-                              videoTimeGetterRef.current = fn;
-                            }}
+                            onRegisterTimeGetter={registerVideoTimeGetter}
                             onTakeQuiz={
                               featureFlags.enableQuizzes
                                 ? (quizId) => {
@@ -1324,107 +1357,109 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           </div>
 
                           {/* Attached PDF Handout Row */}
-                          {featureFlags.enableHandouts && activeLecture.pdfTitle && (
-                            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
-                                    <FileText className="w-5 h-5" />
-                                  </div>
-                                  <div className="min-w-0">
-                                    <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                                      {activeLecture.pdfTitle}
+                          {featureFlags.enableHandouts && activeLecture.pdfTitle && (() => {
+                            const safeLecturePdfUrl = sanitizeMediaUrl(activeLecture.pdfUrl);
+                            return (
+                              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+                                      <FileText className="w-5 h-5" />
                                     </div>
-                                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                                      {lang === 'en'
-                                        ? 'Session study notes & practice worksheet'
-                                        : 'مذكرة الشرح والتدريبات لهذه الحصة'}
+                                    <div className="min-w-0">
+                                      <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                                        {activeLecture.pdfTitle}
+                                      </div>
+                                      <div className="text-xs text-slate-500 dark:text-slate-400">
+                                        {lang === 'en'
+                                          ? 'Session study notes & practice worksheet'
+                                          : 'مذكرة الشرح والتدريبات لهذه الحصة'}
+                                      </div>
                                     </div>
                                   </div>
+
+                                  {safeLecturePdfUrl ? (
+                                    <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => setLecturePdfPreviewOpen((p) => !p)}
+                                        className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 hover:bg-teal-100 dark:hover:bg-teal-900/60 border border-teal-200 dark:border-teal-800 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                                      >
+                                        {lecturePdfPreviewOpen ? (
+                                          <X className="w-4 h-4" />
+                                        ) : (
+                                          <Eye className="w-4 h-4" />
+                                        )}
+                                        <span>
+                                          {lecturePdfPreviewOpen
+                                            ? lang === 'en'
+                                              ? 'Close Preview'
+                                              : 'إغلاق المعاينة'
+                                            : lang === 'en'
+                                            ? 'Preview'
+                                            : 'معاينة'}
+                                        </span>
+                                      </button>
+                                      <a
+                                        href={safeLecturePdfUrl}
+                                        download
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 transition-colors flex items-center justify-center gap-2"
+                                      >
+                                        <Download className="w-4 h-4" />
+                                        <span>{lang === 'en' ? 'Download PDF' : 'تحميل المذكرة PDF'}</span>
+                                      </a>
+                                    </div>
+                                  ) : (
+                                    <span className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-slate-400 bg-slate-100 dark:bg-slate-800 flex items-center justify-center gap-2 shrink-0 cursor-not-allowed">
+                                      <Download className="w-4 h-4" />
+                                      <span>{lang === 'en' ? 'Unavailable' : 'غير متاح حالياً'}</span>
+                                    </span>
+                                  )}
                                 </div>
 
-                                {activeLecture.pdfUrl && activeLecture.pdfUrl !== '#' ? (
-                                  <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto shrink-0">
-                                    <button
-                                      type="button"
-                                      onClick={() => setLecturePdfPreviewOpen((p) => !p)}
-                                      className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 hover:bg-teal-100 dark:hover:bg-teal-900/60 border border-teal-200 dark:border-teal-800 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                                    >
-                                      {lecturePdfPreviewOpen ? (
-                                        <X className="w-4 h-4" />
-                                      ) : (
-                                        <Eye className="w-4 h-4" />
-                                      )}
-                                      <span>
-                                        {lecturePdfPreviewOpen
-                                          ? lang === 'en'
-                                            ? 'Close Preview'
-                                            : 'إغلاق المعاينة'
-                                          : lang === 'en'
-                                          ? 'Preview'
-                                          : 'معاينة'}
-                                      </span>
-                                    </button>
-                                    <a
-                                      href={activeLecture.pdfUrl}
-                                      download
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 transition-colors flex items-center justify-center gap-2"
-                                    >
-                                      <Download className="w-4 h-4" />
-                                      <span>{lang === 'en' ? 'Download PDF' : 'تحميل المذكرة PDF'}</span>
-                                    </a>
-                                  </div>
-                                ) : (
-                                  <span className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-slate-400 bg-slate-100 dark:bg-slate-800 flex items-center justify-center gap-2 shrink-0 cursor-not-allowed">
-                                    <Download className="w-4 h-4" />
-                                    <span>{lang === 'en' ? 'Unavailable' : 'غير متاح حالياً'}</span>
-                                  </span>
-                                )}
-                              </div>
+                                {/* Inline Collapsible Lecture PDF Reader (Zero Popup Modals) */}
+                                {lecturePdfPreviewOpen &&
+                                  safeLecturePdfUrl && (() => {
+                                    const inlineKind = detectMediaKind(safeLecturePdfUrl, 'pdf');
+                                    return (
+                                      <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 space-y-2.5 animate-fade-in">
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span className="text-xs font-bold text-slate-700 dark:text-slate-300 truncate">
+                                            {activeLecture.pdfTitle ||
+                                              (lang === 'en' ? 'Lecture Handout' : 'مذكرة الحصة')}
+                                          </span>
+                                          <a
+                                            href={safeLecturePdfUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 text-xs font-bold text-teal-600 dark:text-teal-400 hover:underline shrink-0"
+                                          >
+                                            <ExternalLink className="w-3.5 h-3.5" />
+                                            <span>{lang === 'en' ? 'Open Tab' : 'فتح في تبويب'}</span>
+                                          </a>
+                                        </div>
 
-                              {/* Inline Collapsible Lecture PDF Reader (Zero Popup Modals) */}
-                              {lecturePdfPreviewOpen &&
-                                activeLecture.pdfUrl &&
-                                activeLecture.pdfUrl !== '#' && (() => {
-                                  const inlineKind = detectMediaKind(activeLecture.pdfUrl, 'pdf');
-                                  return (
-                                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 space-y-2.5 animate-fade-in">
-                                      <div className="flex items-center justify-between gap-2">
-                                        <span className="text-xs font-bold text-slate-700 dark:text-slate-300 truncate">
-                                          {activeLecture.pdfTitle ||
-                                            (lang === 'en' ? 'Lecture Handout' : 'مذكرة الحصة')}
-                                        </span>
-                                        <a
-                                          href={activeLecture.pdfUrl}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="inline-flex items-center gap-1 text-xs font-bold text-teal-600 dark:text-teal-400 hover:underline shrink-0"
-                                        >
-                                          <ExternalLink className="w-3.5 h-3.5" />
-                                          <span>{lang === 'en' ? 'Open Tab' : 'فتح في تبويب'}</span>
-                                        </a>
+                                        {inlineKind === 'image' ? (
+                                          <img
+                                            src={safeLecturePdfUrl}
+                                            alt={activeLecture.pdfTitle || 'Handout'}
+                                            className="w-full max-h-[560px] object-contain rounded-xl mx-auto"
+                                          />
+                                        ) : (
+                                          <iframe
+                                            src={safeLecturePdfUrl}
+                                            title={activeLecture.pdfTitle || 'Lecture PDF'}
+                                            className="w-full h-[520px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white"
+                                          />
+                                        )}
                                       </div>
-
-                                      {inlineKind === 'image' ? (
-                                        <img
-                                          src={activeLecture.pdfUrl}
-                                          alt={activeLecture.pdfTitle || 'Handout'}
-                                          className="w-full max-h-[560px] object-contain rounded-xl mx-auto"
-                                        />
-                                      ) : (
-                                        <iframe
-                                          src={activeLecture.pdfUrl}
-                                          title={activeLecture.pdfTitle || 'Lecture PDF'}
-                                          className="w-full h-[520px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white"
-                                        />
-                                      )}
-                                    </div>
-                                  );
-                                })()}
-                            </div>
-                          )}
+                                    );
+                                  })()}
+                              </div>
+                            );
+                          })()}
 
                           {/* Quick Notes Section with Video Timestamp Inserter */}
                           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">

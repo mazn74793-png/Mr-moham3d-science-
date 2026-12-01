@@ -2,6 +2,8 @@ import React from 'react';
 import { MessageCircle, Phone, Youtube, Facebook, Send } from 'lucide-react';
 import { SiteConfig, getResolvedFeatureFlags } from '../types/siteConfig';
 import { useLanguage } from '../context/LanguageContext';
+import { sanitizeExternalUrl } from '../utils/safeUrl';
+import { buildWhatsAppSupportUrl } from '../utils/whatsapp';
 
 export type AppView =
   | 'landing'
@@ -75,44 +77,50 @@ export const Footer: React.FC<FooterProps> = ({
 
             {/* Social channels */}
             <div className="flex items-center gap-3 pt-2">
-              <a
-                href={siteConfig.facebookUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 hover:border-teal-500 hover:text-teal-400 flex items-center justify-center transition-colors text-slate-300"
-                aria-label="Facebook"
-              >
-                <Facebook className="w-4 h-4" />
-              </a>
-              <a
-                href={siteConfig.youtubeUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 hover:border-teal-500 hover:text-teal-400 flex items-center justify-center transition-colors text-slate-300"
-                aria-label="YouTube"
-              >
-                <Youtube className="w-4 h-4" />
-              </a>
+              {sanitizeExternalUrl(siteConfig.facebookUrl) && (
+                <a
+                  href={sanitizeExternalUrl(siteConfig.facebookUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 hover:border-teal-500 hover:text-teal-400 flex items-center justify-center transition-colors text-slate-300"
+                  aria-label="Facebook"
+                >
+                  <Facebook className="w-4 h-4" />
+                </a>
+              )}
+              {sanitizeExternalUrl(siteConfig.youtubeUrl) && (
+                <a
+                  href={sanitizeExternalUrl(siteConfig.youtubeUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 hover:border-teal-500 hover:text-teal-400 flex items-center justify-center transition-colors text-slate-300"
+                  aria-label="YouTube"
+                >
+                  <Youtube className="w-4 h-4" />
+                </a>
+              )}
               {featureFlags.enableWhatsAppSupport && (
                 <a
-                  href={`https://wa.me/${siteConfig.whatsappNumber}`}
+                  href={buildWhatsAppSupportUrl(siteConfig)}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 hover:border-teal-500 hover:text-teal-400 flex items-center justify-center transition-colors text-slate-300"
                   aria-label="WhatsApp"
                 >
                   <MessageCircle className="w-4 h-4" />
                 </a>
               )}
-              <a
-                href={siteConfig.telegramUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 hover:border-teal-500 hover:text-teal-400 flex items-center justify-center transition-colors text-slate-300"
-                aria-label="Telegram"
-              >
-                <Send className="w-4 h-4" />
-              </a>
+              {sanitizeExternalUrl(siteConfig.telegramUrl) && (
+                <a
+                  href={sanitizeExternalUrl(siteConfig.telegramUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 hover:border-teal-500 hover:text-teal-400 flex items-center justify-center transition-colors text-slate-300"
+                  aria-label="Telegram"
+                >
+                  <Send className="w-4 h-4" />
+                </a>
+              )}
             </div>
           </div>
 
@@ -123,39 +131,45 @@ export const Footer: React.FC<FooterProps> = ({
             </h4>
             <ul className="space-y-2 text-xs sm:text-sm text-slate-400">
               {siteConfig.footerQuickLinks && siteConfig.footerQuickLinks.length > 0 ? (
-                siteConfig.footerQuickLinks.map((link) => (
-                  <li key={link.id}>
-                    {link.url.startsWith('http') ? (
-                      <a
-                        href={link.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="hover:text-teal-400 transition-colors"
-                      >
-                        {link.title}
-                      </a>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (link.url === '#home') {
-                            onNavigate('landing');
-                            window.scrollTo({ top: 0, behavior: 'smooth' });
-                          } else if (link.url === '#student') {
-                            onNavigate('student');
-                          } else if (link.url.startsWith('#')) {
-                            onScrollToSection(link.url.replace('#', ''));
-                          } else {
-                            onNavigate('landing');
-                          }
-                        }}
-                        className="hover:text-teal-400 transition-colors cursor-pointer"
-                      >
-                        {resolveQuickLinkTitle(link.title, link.url, lang)}
-                      </button>
-                    )}
-                  </li>
-                ))
+                siteConfig.footerQuickLinks.map((link) => {
+                  const safeHttpUrl =
+                    link.url.startsWith('http://') || link.url.startsWith('https://')
+                      ? sanitizeExternalUrl(link.url)
+                      : '';
+                  return (
+                    <li key={link.id}>
+                      {safeHttpUrl ? (
+                        <a
+                          href={safeHttpUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="hover:text-teal-400 transition-colors"
+                        >
+                          {link.title}
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (link.url === '#home') {
+                              onNavigate('landing');
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            } else if (link.url === '#student') {
+                              onNavigate('student');
+                            } else if (link.url.startsWith('#')) {
+                              onScrollToSection(link.url.replace('#', ''));
+                            } else {
+                              onNavigate('landing');
+                            }
+                          }}
+                          className="hover:text-teal-400 transition-colors cursor-pointer"
+                        >
+                          {resolveQuickLinkTitle(link.title, link.url, lang)}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })
               ) : (
                 <>
                   <li>
@@ -270,17 +284,26 @@ export const Footer: React.FC<FooterProps> = ({
 
           <div className="flex items-center gap-1.5 font-sans">
             <span>{lang === 'en' ? 'Designed & Built by:' : 'تصميم وبرمجة:'}</span>
-            <a
-              href={siteConfig.developerUrl || '#'}
-              target="_blank"
-              rel="noreferrer"
-              className="font-bold text-teal-400 hover:text-teal-300 hover:underline flex items-center gap-1"
-            >
-              <span>{siteConfig.developerName || 'Mazen Mohamed'}</span>
-              <span className="font-mono text-amber-400" dir="ltr">
-                {siteConfig.developerHandle || '@mazenmohamed'}
+            {sanitizeExternalUrl(siteConfig.developerUrl) ? (
+              <a
+                href={sanitizeExternalUrl(siteConfig.developerUrl)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-bold text-teal-400 hover:text-teal-300 hover:underline flex items-center gap-1"
+              >
+                <span>{siteConfig.developerName || 'Mazen Mohamed'}</span>
+                <span className="font-mono text-amber-400" dir="ltr">
+                  {siteConfig.developerHandle || '@mazenmohamed'}
+                </span>
+              </a>
+            ) : (
+              <span className="font-bold text-teal-400 flex items-center gap-1">
+                <span>{siteConfig.developerName || 'Mazen Mohamed'}</span>
+                <span className="font-mono text-amber-400" dir="ltr">
+                  {siteConfig.developerHandle || '@mazenmohamed'}
+                </span>
               </span>
-            </a>
+            )}
           </div>
         </div>
       </div>

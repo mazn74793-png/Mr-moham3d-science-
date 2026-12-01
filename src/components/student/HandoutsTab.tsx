@@ -18,6 +18,7 @@ import {
 import { AttachmentFile, UserProfile } from '../../types';
 import { MediaKind, detectMediaKind } from '../MediaPreview';
 import { optimizeImageUrl } from '../../utils/mediaOptimizer';
+import { sanitizeMediaUrl } from '../../utils/safeUrl';
 
 interface HandoutsTabProps {
   lang: string;
@@ -93,6 +94,7 @@ export const HandoutsTab: React.FC<HandoutsTabProps> = ({
 
   // Inline Full-Page Document Reader View (Zero popup modals)
   if (previewTarget) {
+    const safePreviewUrl = sanitizeMediaUrl(previewTarget.url);
     return (
       <div className="space-y-4 animate-fade-in">
         <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
@@ -110,78 +112,88 @@ export const HandoutsTab: React.FC<HandoutsTabProps> = ({
             </h2>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <a
-              href={previewTarget.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>{isEn ? 'Open Tab' : 'فتح في تبويب'}</span>
-            </a>
-            <a
-              href={previewTarget.url}
-              download
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>{isEn ? 'Download' : 'تحميل'}</span>
-            </a>
-          </div>
+          {safePreviewUrl && (
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href={safePreviewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Open Tab' : 'فتح في تبويب'}</span>
+              </a>
+              <a
+                href={safePreviewUrl}
+                download
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Download' : 'تحميل'}</span>
+              </a>
+            </div>
+          )}
         </div>
 
         <div className="bg-white dark:bg-slate-900 rounded-2xl p-3 sm:p-5 border border-slate-200 dark:border-slate-800">
-          {previewTarget.kind === 'image' && (
-            <img
-              src={optimizeImageUrl(previewTarget.url, 1440)}
-              alt={previewTarget.title}
-              className="w-full max-h-[80vh] object-contain mx-auto rounded-xl"
-            />
-          )}
-
-          {previewTarget.kind === 'pdf' && (
-            <div className="space-y-3">
-              <iframe
-                src={previewTarget.url}
-                title={previewTarget.title}
-                className="w-full h-[76vh] rounded-xl border border-slate-200 dark:border-slate-800 bg-white"
-              />
-              <p className="text-center text-[11px] text-slate-500">
-                {isEn
-                  ? 'If the PDF does not render inline on your mobile browser, tap "Open Tab" or "Download" above.'
-                  : 'في حال لم يظهر ملف الـ PDF داخل متصفح الهاتف، اضغط على «فتح في تبويب» أو «تحميل» بالأعلى.'}
-              </p>
+          {!safePreviewUrl ? (
+            <div className="p-8 text-center text-xs font-bold text-slate-500">
+              {isEn ? 'File link is unavailable.' : 'رابط الملف غير متاح حالياً.'}
             </div>
-          )}
+          ) : (
+            <>
+              {previewTarget.kind === 'image' && (
+                <img
+                  src={optimizeImageUrl(safePreviewUrl, 1440)}
+                  alt={previewTarget.title}
+                  className="w-full max-h-[80vh] object-contain mx-auto rounded-xl"
+                />
+              )}
 
-          {previewTarget.kind === 'doc' && (
-            <div className="p-10 text-center space-y-4 max-w-md mx-auto">
-              <div className="w-16 h-16 mx-auto rounded-2xl bg-teal-100 dark:bg-teal-950 text-teal-600 flex items-center justify-center">
-                <FileText className="w-8 h-8" />
-              </div>
-              <div className="space-y-1">
-                <h4 className="font-bold text-base text-slate-900 dark:text-white">
-                  {previewTarget.title}
-                </h4>
-                <p className="text-xs text-slate-500">
-                  {isEn
-                    ? 'Word and PowerPoint files open directly via download or a dedicated tab.'
-                    : 'ملفات Word/PowerPoint تُفتح مباشرة عبر التحميل أو في تبويب جديد.'}
-                </p>
-              </div>
-              <a
-                href={previewTarget.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold"
-              >
-                <ExternalLink className="w-4 h-4" />
-                <span>{isEn ? 'Open or Download File' : 'فتح أو تحميل الملف الآن'}</span>
-              </a>
-            </div>
+              {previewTarget.kind === 'pdf' && (
+                <div className="space-y-3">
+                  <iframe
+                    src={safePreviewUrl}
+                    title={previewTarget.title}
+                    className="w-full h-[76vh] rounded-xl border border-slate-200 dark:border-slate-800 bg-white"
+                  />
+                  <p className="text-center text-[11px] text-slate-500">
+                    {isEn
+                      ? 'If the PDF does not render inline on your mobile browser, tap "Open Tab" or "Download" above.'
+                      : 'في حال لم يظهر ملف الـ PDF داخل متصفح الهاتف، اضغط على «فتح في تبويب» أو «تحميل» بالأعلى.'}
+                  </p>
+                </div>
+              )}
+
+              {previewTarget.kind === 'doc' && (
+                <div className="p-10 text-center space-y-4 max-w-md mx-auto">
+                  <div className="w-16 h-16 mx-auto rounded-2xl bg-teal-100 dark:bg-teal-950 text-teal-600 flex items-center justify-center">
+                    <FileText className="w-8 h-8" />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="font-bold text-base text-slate-900 dark:text-white">
+                      {previewTarget.title}
+                    </h4>
+                    <p className="text-xs text-slate-500">
+                      {isEn
+                        ? 'Word and PowerPoint files open directly via download or a dedicated tab.'
+                        : 'ملفات Word/PowerPoint تُفتح مباشرة عبر التحميل أو في تبويب جديد.'}
+                    </p>
+                  </div>
+                  <a
+                    href={safePreviewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    <span>{isEn ? 'Open or Download File' : 'فتح أو تحميل الملف الآن'}</span>
+                  </a>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -277,11 +289,12 @@ export const HandoutsTab: React.FC<HandoutsTabProps> = ({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {visibleAttachments.map((file) => {
+            const safeDownloadUrl = sanitizeMediaUrl(file.downloadUrl);
             const kind = detectMediaKind(
-              file.downloadUrl,
+              safeDownloadUrl,
               file.fileType as MediaKind | undefined
             );
-            const isAvailable = Boolean(file.downloadUrl && file.downloadUrl !== '#');
+            const isAvailable = Boolean(safeDownloadUrl);
             const cost = file.pointsCost || 0;
             const isLocked = cost > 0 && !isTeacher && !unlockedIds.includes(file.id);
             const canAfford = pointsBalance >= cost;
@@ -298,7 +311,7 @@ export const HandoutsTab: React.FC<HandoutsTabProps> = ({
                       type="button"
                       onClick={() =>
                         setPreviewTarget({
-                          url: file.downloadUrl,
+                          url: safeDownloadUrl,
                           title: file.title,
                           kind,
                         })
@@ -306,7 +319,7 @@ export const HandoutsTab: React.FC<HandoutsTabProps> = ({
                       className="w-full h-44 bg-slate-100 dark:bg-slate-950 overflow-hidden block cursor-zoom-in group"
                     >
                       <img
-                        src={optimizeImageUrl(file.downloadUrl, 700)}
+                        src={optimizeImageUrl(safeDownloadUrl, 700)}
                         alt={file.title}
                         loading="lazy"
                         decoding="async"
@@ -419,7 +432,7 @@ export const HandoutsTab: React.FC<HandoutsTabProps> = ({
                         type="button"
                         onClick={() =>
                           setPreviewTarget({
-                            url: file.downloadUrl,
+                            url: safeDownloadUrl,
                             title: file.title,
                             kind,
                           })
@@ -431,7 +444,7 @@ export const HandoutsTab: React.FC<HandoutsTabProps> = ({
                       </button>
 
                       <a
-                        href={file.downloadUrl}
+                        href={safeDownloadUrl}
                         download
                         target="_blank"
                         rel="noopener noreferrer"

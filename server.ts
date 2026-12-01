@@ -39,6 +39,19 @@ if (!fs.existsSync(CHUNKS_ROOT)) {
   fs.mkdirSync(CHUNKS_ROOT, { recursive: true });
 }
 
+const MAX_UPLOAD_CHUNKS = 2000;
+
+function isWithinDir(targetPath: string, baseDir: string): boolean {
+  const normalizedBase = baseDir.endsWith(path.sep) ? baseDir : `${baseDir}${path.sep}`;
+  return targetPath.startsWith(normalizedBase);
+}
+
+function sanitizeUploadFilename(raw: unknown): string {
+  const base = path.basename(typeof raw === 'string' ? raw : '').replace(/^\.+/, '');
+  const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 140);
+  return cleaned || `upload_${Date.now()}`;
+}
+
 // ==========================================
 // API ROUTES
 // ==========================================
@@ -54,10 +67,10 @@ app.post(
   async (req, res) => {
     try {
       const uploadIdRaw = typeof req.query.uploadId === 'string' ? req.query.uploadId : '';
-      const uploadId = uploadIdRaw.replace(/[^a-zA-Z0-9_-]/g, '');
+      const uploadId = uploadIdRaw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
       const index = Number(req.query.index);
 
-      if (!uploadId || !Number.isInteger(index) || index < 0) {
+      if (!uploadId || !Number.isInteger(index) || index < 0 || index >= MAX_UPLOAD_CHUNKS) {
         return res.status(400).json({ success: false, error: 'بيانات الجزء غير صالحة' });
       }
 
@@ -67,8 +80,13 @@ app.post(
       }
 
       const uploadDir = path.resolve(CHUNKS_ROOT, uploadId);
+      const partPath = path.resolve(uploadDir, `part_${index}`);
+      if (!isWithinDir(uploadDir, CHUNKS_ROOT) || !isWithinDir(partPath, uploadDir)) {
+        return res.status(400).json({ success: false, error: 'مسار الجزء غير صالح' });
+      }
+
       await fs.promises.mkdir(uploadDir, { recursive: true });
-      await fs.promises.writeFile(path.resolve(uploadDir, `part_${index}`), chunkBuffer);
+      await fs.promises.writeFile(partPath, chunkBuffer);
 
       return res.json({ success: true, index });
     } catch (err: any) {
@@ -78,27 +96,45 @@ app.post(
 );
 
 app.post('/api/upload-complete', async (req, res) => {
+  let targetPathToClean: string | null = null;
+  let streamRef: fs.WriteStream | null = null;
   try {
     const uploadIdRaw = typeof req.body?.uploadId === 'string' ? req.body.uploadId : '';
-    const uploadId = uploadIdRaw.replace(/[^a-zA-Z0-9_-]/g, '');
-    const rawName = typeof req.body?.filename === 'string' ? req.body.filename : `upload_${Date.now()}`;
-    const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, '_') || `upload_${Date.now()}`;
+    const uploadId = uploadIdRaw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+    const safeName = sanitizeUploadFilename(req.body?.filename);
     const totalChunks = Number(req.body?.totalChunks);
 
-    if (!uploadId || !Number.isInteger(totalChunks) || totalChunks <= 0) {
+    if (
+      !uploadId ||
+      !Number.isInteger(totalChunks) ||
+      totalChunks <= 0 ||
+      totalChunks > MAX_UPLOAD_CHUNKS
+    ) {
       return res.status(400).json({ success: false, error: 'بيانات دمج الملف غير مكتملة' });
     }
 
     const uploadDir = path.resolve(CHUNKS_ROOT, uploadId);
     const uniqueName = `${Date.now()}_${safeName}`;
     const targetPath = path.resolve(UPLOADS_DIR, uniqueName);
+    if (!isWithinDir(uploadDir, CHUNKS_ROOT) || !isWithinDir(targetPath, UPLOADS_DIR)) {
+      return res.status(400).json({ success: false, error: 'مسار الملف غير صالح' });
+    }
 
+    targetPathToClean = targetPath;
     const writeStream = fs.createWriteStream(targetPath);
+    streamRef = writeStream;
+
     for (let i = 0; i < totalChunks; i++) {
       const partPath = path.resolve(uploadDir, `part_${i}`);
+      if (!isWithinDir(partPath, uploadDir)) {
+        throw new Error('مسار جزء الملف غير صالح');
+      }
       const partData = await fs.promises.readFile(partPath);
       if (!writeStream.write(partData)) {
-        await new Promise<void>((resolve) => writeStream.once('drain', resolve));
+        await new Promise<void>((resolve, reject) => {
+          writeStream.once('drain', resolve);
+          writeStream.once('error', reject);
+        });
       }
     }
     await new Promise<void>((resolve, reject) => {
@@ -106,6 +142,7 @@ app.post('/api/upload-complete', async (req, res) => {
       writeStream.end(() => resolve());
     });
 
+    targetPathToClean = null;
     fs.promises.rm(uploadDir, { recursive: true, force: true }).catch(() => {});
 
     return res.json({
@@ -114,6 +151,12 @@ app.post('/api/upload-complete', async (req, res) => {
       filename: uniqueName,
     });
   } catch (err: any) {
+    if (streamRef) {
+      streamRef.destroy();
+    }
+    if (targetPathToClean) {
+      fs.promises.unlink(targetPathToClean).catch(() => {});
+    }
     return res.status(500).json({ success: false, error: err?.message || 'فشل دمج الملف على السيرفر' });
   }
 });
@@ -124,8 +167,7 @@ app.post(
   express.raw({ type: 'application/octet-stream', limit: '250mb' }),
   async (req, res) => {
     try {
-      const rawName = typeof req.query.filename === 'string' ? req.query.filename : `upload_${Date.now()}`;
-      const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, '_') || `upload_${Date.now()}`;
+      const safeName = sanitizeUploadFilename(req.query.filename);
       const fileBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from([]);
 
       if (fileBuffer.length === 0) {
@@ -134,6 +176,9 @@ app.post(
 
       const uniqueName = `${Date.now()}_${safeName}`;
       const targetPath = path.resolve(UPLOADS_DIR, uniqueName);
+      if (!isWithinDir(targetPath, UPLOADS_DIR)) {
+        return res.status(400).json({ success: false, error: 'مسار الملف غير صالح' });
+      }
       await fs.promises.writeFile(targetPath, fileBuffer);
 
       return res.json({
@@ -150,17 +195,18 @@ app.post(
 // 3. Universal Direct File Upload (Legacy JSON/Base64 support)
 app.post('/api/upload', async (req, res) => {
   try {
-    const { filename, dataUrl, base64 } = req.body;
+    const { filename, dataUrl, base64 } = req.body || {};
     let fileBuffer: Buffer;
-    let safeName = filename ? filename.replace(/[^a-zA-Z0-9._-]/g, '_') : `upload_${Date.now()}`;
+    let safeName = sanitizeUploadFilename(filename);
 
     if (dataUrl && typeof dataUrl === 'string') {
       const parts = dataUrl.split(';base64,');
       const rawBase64 = parts[1] || parts[0];
       fileBuffer = Buffer.from(rawBase64, 'base64');
       if (!path.extname(safeName) && parts[0].includes('image/')) {
-        const ext = parts[0].split('image/')[1]?.split(';')[0] || 'jpg';
-        safeName = `${safeName}.${ext}`;
+        const rawExt = parts[0].split('image/')[1]?.split(';')[0] || 'jpg';
+        const safeExt = rawExt.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'jpg';
+        safeName = `${safeName}.${safeExt}`;
       }
     } else if (base64 && typeof base64 === 'string') {
       fileBuffer = Buffer.from(base64, 'base64');
@@ -168,8 +214,15 @@ app.post('/api/upload', async (req, res) => {
       return res.status(400).json({ success: false, error: 'No file data provided' });
     }
 
+    if (fileBuffer.length === 0) {
+      return res.status(400).json({ success: false, error: 'Empty file payload' });
+    }
+
     const uniqueName = `${Date.now()}_${safeName}`;
     const targetPath = path.resolve(UPLOADS_DIR, uniqueName);
+    if (!isWithinDir(targetPath, UPLOADS_DIR)) {
+      return res.status(400).json({ success: false, error: 'Invalid upload path' });
+    }
     await fs.promises.writeFile(targetPath, fileBuffer);
 
     const publicUrl = `/uploads/${uniqueName}`;
@@ -179,7 +232,7 @@ app.post('/api/upload', async (req, res) => {
       filename: uniqueName,
     });
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: err.message });
+    return res.status(500).json({ success: false, error: err?.message || 'Upload failed' });
   }
 });
 

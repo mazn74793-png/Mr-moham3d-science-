@@ -30,6 +30,7 @@ import {
   getResolvedFeatureFlags,
 } from './types/siteConfig';
 import { LinkPasswordSetup } from './components/LinkPasswordSetup';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { DashboardLayoutSkeleton } from './components/teacher/DashboardSkeleton';
 import {
   auth,
@@ -253,6 +254,9 @@ export default function App() {
   });
 
   const adminBootstrappedRef = useRef(false);
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const scrollTimerRef = useRef<number | null>(null);
   const adminEmailsRef = useRef<string[]>(siteConfig.adminEmails || ['mizoo2y2@gmail.com']);
   const siteConfigRef = useRef(siteConfig);
   const cloudinaryConfigRef = useRef(cloudinaryConfig);
@@ -264,6 +268,14 @@ export default function App() {
   const justSignedInAuthRef = useRef<number>(0);
   const examAlertsHydratedRef = useRef(false);
   const knownExamAlertIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    return () => {
+      if (scrollTimerRef.current !== null) {
+        window.clearTimeout(scrollTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     adminEmailsRef.current = siteConfig.adminEmails || ['mizoo2y2@gmail.com'];
@@ -611,7 +623,7 @@ export default function App() {
           clearRedirectFlags();
           showNotice(
             'success',
-            lang === 'en' ? 'Signed in with Google successfully!' : 'تم تسجيل الدخول بحساب Google بنجاح!'
+            langRef.current === 'en' ? 'Signed in with Google successfully!' : 'تم تسجيل الدخول بحساب Google بنجاح!'
           );
           await hydrateFirebaseUser(res.user, { fromRedirect: true });
         } else if (pendingBefore) {
@@ -636,21 +648,21 @@ export default function App() {
         if (code === 'auth/unauthorized-domain') {
           showNotice(
             'error',
-            lang === 'en'
+            langRef.current === 'en'
               ? `Domain (${window.location.hostname}) is not in Firebase Authorized domains.`
               : `النطاق (${window.location.hostname}) غير مضاف في Authorized domains داخل Firebase Authentication.`
           );
         } else if (code === 'auth/network-request-failed') {
           showNotice(
             'error',
-            lang === 'en'
+            langRef.current === 'en'
               ? 'Could not reach sign-in servers. Check your connection and retry.'
               : 'تعذر الاتصال بخدمة تسجيل الدخول، تأكد من الاتصال ثم أعد المحاولة.'
           );
         } else if (pendingBefore && code) {
           showNotice(
             'error',
-            lang === 'en'
+            langRef.current === 'en'
               ? 'Could not complete browser sign-in. Please try again.'
               : 'تعذر إتمام تسجيل الدخول في المتصفح، يرجى المحاولة مرة أخرى.'
           );
@@ -672,9 +684,11 @@ export default function App() {
 
       if (!fbUser) {
         setFirebaseUser(null);
-        setCurrentUser((prev) => (prev && prev.role === 'teacher' ? null : prev));
-        if (redirectCheckDone) {
+        if (redirectCheckDone && !hasPendingRedirectFlag()) {
+          setCurrentUser(null);
           setAuthReady(true);
+        } else {
+          setCurrentUser((prev) => (prev && prev.role === 'teacher' ? null : prev));
         }
         return;
       }
@@ -888,7 +902,7 @@ export default function App() {
         if (!refreshedUser.emailVerified) {
           setStudentsLoading(false);
           const msg =
-            lang === 'en'
+            langRef.current === 'en'
               ? `Account (${refreshedUser.email}) is not email-verified yet, so cloud security rules block reading students & admin settings. Verify your email or sign in with Google.`
               : `حساب (${refreshedUser.email}) غير مؤكد بالبريد الإلكتروني بعد، لذلك تمنع قواعد الأمان عرض الطلاب والمشرفين. يرجى تأكيد البريد الإلكتروني أو تسجيل الدخول بحساب Google.`;
           setAdminCloudError(msg);
@@ -935,10 +949,10 @@ export default function App() {
               const details = extractFirestoreErrorDetails(error);
               setAdminCloudError(
                 details.isPermissionDenied
-                  ? lang === 'en'
+                  ? langRef.current === 'en'
                     ? 'Cloud permissions check failed for admin settings. Confirm this email is verified & listed in Co-Admins.'
                     : 'تعذر التحقق من صلاحيات المشرف في السحابة لقراءة قائمة المدراء. تأكد من تأكيد البريد الإلكتروني أو أن الحساب مضاف من المالك الرئيسي.'
-                  : lang === 'en'
+                  : langRef.current === 'en'
                   ? `Could not sync admin list: ${details.rawMessage}`
                   : `تعذر مزامنة قائمة المشرفين: ${details.rawMessage}`
               );
@@ -961,10 +975,10 @@ export default function App() {
               const details = extractFirestoreErrorDetails(error);
               setStudentsSyncError(
                 details.isPermissionDenied
-                  ? lang === 'en'
+                  ? langRef.current === 'en'
                     ? 'Could not load students because Firestore rejected admin permissions for this session. Verify your email or refresh credentials.'
                     : 'تعذر تحميل سجل الطلاب لأن السحابة رفضت التحقق من صلاحيات الجلسة الحالية (ليس معناها أن الطلاب اتمسحوا!). تأكد من تأكيد البريد أو اضغط تحديث الصلاحيات.'
-                  : lang === 'en'
+                  : langRef.current === 'en'
                   ? `Could not load students directory: ${details.rawMessage}`
                   : `تعذر تحميل بيانات الطلاب من السحابة: ${details.rawMessage}`
               );
@@ -1013,10 +1027,10 @@ export default function App() {
                 const newest = freshUnresolved[0];
                 const lastReason =
                   newest.reasons?.[newest.reasons.length - 1] ||
-                  (lang === 'en' ? 'Exam security breach' : 'محاولة غش أو مغادرة صفحة الاختبار');
+                  (langRef.current === 'en' ? 'Exam security breach' : 'محاولة غش أو مغادرة صفحة الاختبار');
                 showNotice(
                   'error',
-                  lang === 'en'
+                  langRef.current === 'en'
                     ? `PROCTORING ALERT: ${newest.studentName} (${newest.violationCount}/${newest.maxViolations}) in "${newest.quizTitle}" — ${lastReason}`
                     : `🚨 تنبيه لجنة فوري: الطالب «${newest.studentName}» (${newest.violationCount}/${newest.maxViolations}) في «${newest.quizTitle}» — ${lastReason}`
                 );
@@ -1087,7 +1101,7 @@ export default function App() {
     return () => {
       unsubscribers.forEach((unsub) => unsub());
     };
-  }, [firebaseUser, isEmailAdmin, currentUser?.role, lang]);
+  }, [firebaseUser, isEmailAdmin, currentUser?.role, showNotice]);
 
   // Persist non-sensitive public cache with debounced writes so rapid updates never block the main thread
   useEffect(() => {
@@ -2085,9 +2099,14 @@ export default function App() {
   };
 
   const handleScrollToSection = (sectionId: string) => {
+    if (scrollTimerRef.current !== null) {
+      window.clearTimeout(scrollTimerRef.current);
+      scrollTimerRef.current = null;
+    }
     if (currentView !== 'landing') {
       setCurrentView('landing');
-      setTimeout(() => {
+      scrollTimerRef.current = window.setTimeout(() => {
+        scrollTimerRef.current = null;
         const el = document.getElementById(sectionId);
         if (el) el.scrollIntoView({ behavior: 'smooth' });
       }, 100);
@@ -2259,17 +2278,19 @@ export default function App() {
         )}
 
         {currentView === 'auth' && (
-          <Suspense fallback={<ViewLoadingFallback />}>
-            <AuthModals
-              loginOpen={authInitialTab === 'login'}
-              registerOpen={authInitialTab === 'register'}
-              onClose={() => handleNavigate('landing')}
-              onLoginSuccess={handleLoginSuccess}
-              onSwitchToRegister={() => setAuthInitialTab('register')}
-              onSwitchToLogin={() => setAuthInitialTab('login')}
-              siteConfig={siteConfig}
-            />
-          </Suspense>
+          <ErrorBoundary onResetHome={() => handleNavigate('landing')}>
+            <Suspense fallback={<ViewLoadingFallback />}>
+              <AuthModals
+                loginOpen={authInitialTab === 'login'}
+                registerOpen={authInitialTab === 'register'}
+                onClose={() => handleNavigate('landing')}
+                onLoginSuccess={handleLoginSuccess}
+                onSwitchToRegister={() => setAuthInitialTab('register')}
+                onSwitchToLogin={() => setAuthInitialTab('login')}
+                siteConfig={siteConfig}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {shouldPromptPasswordLink && firebaseUser && (
@@ -2294,15 +2315,17 @@ export default function App() {
           (currentView === 'onboarding' || (currentView === 'student' && shouldShowOnboarding)) &&
           currentUser &&
           shouldShowOnboarding && (
-            <Suspense fallback={<ViewLoadingFallback />}>
-              <StudentOnboardingModal
-                isOpen={true}
-                currentUser={currentUser}
-                siteConfig={siteConfig}
-                onSaveProfile={handleUpdateStudentProfile}
-                onCancel={handleLogout}
-              />
-            </Suspense>
+            <ErrorBoundary onResetHome={() => handleNavigate('landing')}>
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <StudentOnboardingModal
+                  isOpen={true}
+                  currentUser={currentUser}
+                  siteConfig={siteConfig}
+                  onSaveProfile={handleUpdateStudentProfile}
+                  onCancel={handleLogout}
+                />
+              </Suspense>
+            </ErrorBoundary>
           )}
 
         {isStudentMaintenanceBlocked && currentUser && (
@@ -2489,84 +2512,88 @@ export default function App() {
           currentUser &&
           !shouldShowOnboarding &&
           !isPendingOrRejectedStudent && (
-            <Suspense fallback={<ViewLoadingFallback />}>
-              <StudentPortal
-                currentUser={currentUser}
-                siteConfig={siteConfig}
-                cloudinaryConfig={cloudinaryConfig}
-                lectures={lectures}
-                quizzes={quizzes}
-                attachments={attachments}
-                rewards={rewards}
-                notifications={notifications}
-                onBackToHome={() => handleNavigate('landing')}
-                onOpenTeacherDashboard={() => handleNavigate('teacher')}
-                onUpdateStudentProfile={handleUpdateStudentProfile}
-                onRedeemCode={handleStudentRedeemCode}
-                onUnlockLecture={handleStudentUnlockLecture}
-                onUnlockAttachment={handleStudentUnlockAttachment}
-                onClaimReward={handleStudentClaimReward}
-                onReportExamAlert={handleReportExamAlert}
-                onExamFocusModeChange={setInExamFocusMode}
-              />
-            </Suspense>
+            <ErrorBoundary onResetHome={() => handleNavigate('landing')}>
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <StudentPortal
+                  currentUser={currentUser}
+                  siteConfig={siteConfig}
+                  cloudinaryConfig={cloudinaryConfig}
+                  lectures={lectures}
+                  quizzes={quizzes}
+                  attachments={attachments}
+                  rewards={rewards}
+                  notifications={notifications}
+                  onBackToHome={() => handleNavigate('landing')}
+                  onOpenTeacherDashboard={() => handleNavigate('teacher')}
+                  onUpdateStudentProfile={handleUpdateStudentProfile}
+                  onRedeemCode={handleStudentRedeemCode}
+                  onUnlockLecture={handleStudentUnlockLecture}
+                  onUnlockAttachment={handleStudentUnlockAttachment}
+                  onClaimReward={handleStudentClaimReward}
+                  onReportExamAlert={handleReportExamAlert}
+                  onExamFocusModeChange={setInExamFocusMode}
+                />
+              </Suspense>
+            </ErrorBoundary>
           )}
 
         {!shouldPromptPasswordLink && currentView === 'teacher' && isUserAdmin(currentUser) && (
-          <Suspense fallback={<DashboardLayoutSkeleton />}>
-            <TeacherDashboard
-              initialTab={teacherInitialTab}
-              lectures={lectures}
-              onAddLecture={handleAddLecture}
-              onDeleteLecture={handleDeleteLecture}
-              onUpdateLecture={handleUpdateLecture}
-              attachments={attachments}
-              onAddAttachment={handleAddAttachment}
-              onUpdateAttachment={handleUpdateAttachment}
-              onDeleteAttachment={handleDeleteAttachment}
-              quizzes={quizzes}
-              onAddQuiz={handleAddQuiz}
-              onUpdateQuiz={handleUpdateQuiz}
-              onDeleteQuiz={handleDeleteQuiz}
-              students={students}
-              studentsLoading={studentsLoading}
-              onUpdateStudent={handleAdminUpdateStudent}
-              onDeleteStudent={handleAdminDeleteStudent}
-              onAddStudent={handleAdminAddStudent}
-              cloudinaryConfig={cloudinaryConfig}
-              onSaveCloudinaryConfig={handleSaveCloudinaryConfig}
-              siteConfig={siteConfig}
-              onSaveSiteConfig={handleSaveSiteConfig}
-              onSaveAdminEmails={handleSaveAdminEmails}
-              onBackToHome={() => {
-                setTeacherInitialTab('overview');
-                handleNavigate('landing');
-              }}
-              onOpenStudentPortal={() => {
-                setTeacherInitialTab('overview');
-                handleNavigate('student');
-              }}
-              onResetAllData={handleResetAllData}
-              redeemCodes={redeemCodes}
-              rewards={rewards}
-              onCreateRedeemCode={handleCreateRedeemCode}
-              onCreateRedeemCodesBatch={handleCreateRedeemCodesBatch}
-              onToggleRedeemCode={handleToggleRedeemCode}
-              onDeleteRedeemCode={handleDeleteRedeemCode}
-              onSaveReward={handleSaveReward}
-              onDeleteReward={handleDeleteReward}
-              notifications={notifications}
-              onSaveNotification={handleSaveNotification}
-              onDeleteNotification={handleDeleteNotification}
-              studentsSyncError={studentsSyncError}
-              adminCloudError={adminCloudError}
-              lastCloudError={lastCloudError}
-              onRetryCloudSync={handleRetryAdminCloudSync}
-              examAlerts={examAlerts}
-              onResolveExamAlert={handleResolveExamAlert}
-              onDeleteExamAlert={handleDeleteExamAlert}
-            />
-          </Suspense>
+          <ErrorBoundary onResetHome={() => handleNavigate('landing')}>
+            <Suspense fallback={<DashboardLayoutSkeleton />}>
+              <TeacherDashboard
+                initialTab={teacherInitialTab}
+                lectures={lectures}
+                onAddLecture={handleAddLecture}
+                onDeleteLecture={handleDeleteLecture}
+                onUpdateLecture={handleUpdateLecture}
+                attachments={attachments}
+                onAddAttachment={handleAddAttachment}
+                onUpdateAttachment={handleUpdateAttachment}
+                onDeleteAttachment={handleDeleteAttachment}
+                quizzes={quizzes}
+                onAddQuiz={handleAddQuiz}
+                onUpdateQuiz={handleUpdateQuiz}
+                onDeleteQuiz={handleDeleteQuiz}
+                students={students}
+                studentsLoading={studentsLoading}
+                onUpdateStudent={handleAdminUpdateStudent}
+                onDeleteStudent={handleAdminDeleteStudent}
+                onAddStudent={handleAdminAddStudent}
+                cloudinaryConfig={cloudinaryConfig}
+                onSaveCloudinaryConfig={handleSaveCloudinaryConfig}
+                siteConfig={siteConfig}
+                onSaveSiteConfig={handleSaveSiteConfig}
+                onSaveAdminEmails={handleSaveAdminEmails}
+                onBackToHome={() => {
+                  setTeacherInitialTab('overview');
+                  handleNavigate('landing');
+                }}
+                onOpenStudentPortal={() => {
+                  setTeacherInitialTab('overview');
+                  handleNavigate('student');
+                }}
+                onResetAllData={handleResetAllData}
+                redeemCodes={redeemCodes}
+                rewards={rewards}
+                onCreateRedeemCode={handleCreateRedeemCode}
+                onCreateRedeemCodesBatch={handleCreateRedeemCodesBatch}
+                onToggleRedeemCode={handleToggleRedeemCode}
+                onDeleteRedeemCode={handleDeleteRedeemCode}
+                onSaveReward={handleSaveReward}
+                onDeleteReward={handleDeleteReward}
+                notifications={notifications}
+                onSaveNotification={handleSaveNotification}
+                onDeleteNotification={handleDeleteNotification}
+                studentsSyncError={studentsSyncError}
+                adminCloudError={adminCloudError}
+                lastCloudError={lastCloudError}
+                onRetryCloudSync={handleRetryAdminCloudSync}
+                examAlerts={examAlerts}
+                onResolveExamAlert={handleResolveExamAlert}
+                onDeleteExamAlert={handleDeleteExamAlert}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {(currentView === 'privacy' || currentView === 'terms') && (

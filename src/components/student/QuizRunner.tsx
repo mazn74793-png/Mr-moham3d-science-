@@ -671,15 +671,19 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     };
   }, [examActivelyRunning, isProctoringActive, registerViolation, isEn, activeQuiz?.id]);
 
+  const onSubmitQuizRef = useRef(onSubmitQuiz);
+  onSubmitQuizRef.current = onSubmitQuiz;
+
   // Live countdown timer starts ONLY after the student confirms exam start
   useEffect(() => {
     if (!examActivelyRunning) return;
+    const quizId = activeQuiz?.id;
     const id = window.setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
-          if (activeQuiz && autoSubmittedQuizIdRef.current !== activeQuiz.id) {
-            autoSubmittedQuizIdRef.current = activeQuiz.id;
-            window.setTimeout(() => onSubmitQuiz(), 0);
+          if (quizId && autoSubmittedQuizIdRef.current !== quizId) {
+            autoSubmittedQuizIdRef.current = quizId;
+            window.setTimeout(() => onSubmitQuizRef.current(), 0);
           }
           return 0;
         }
@@ -687,7 +691,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [examActivelyRunning, activeQuiz, onSubmitQuiz]);
+  }, [examActivelyRunning, activeQuiz?.id]);
 
   // Arrow-key question navigation for faster exam flow
   useEffect(() => {
