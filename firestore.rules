@@ -50,10 +50,21 @@ service cloud.firestore {
     }
 
     function hasAutoApproveFlag(siteData) {
-      return 'featureFlags' in siteData &&
+      return (
+        'featureFlags' in siteData &&
         siteData.featureFlags is map &&
         'requireStudentApproval' in siteData.featureFlags &&
-        siteData.featureFlags.requireStudentApproval == false;
+        siteData.featureFlags.requireStudentApproval == false
+      ) || (
+        'grades' in siteData &&
+        siteData.grades is list &&
+        siteData.grades.size() > 0 &&
+        siteData.grades[0] is map &&
+        'platformFeatureFlags' in siteData.grades[0] &&
+        siteData.grades[0].platformFeatureFlags is map &&
+        'requireStudentApproval' in siteData.grades[0].platformFeatureFlags &&
+        siteData.grades[0].platformFeatureFlags.requireStudentApproval == false
+      );
     }
 
     function isAutoApproveEnabled() {

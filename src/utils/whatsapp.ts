@@ -1,5 +1,5 @@
 import { UserProfile } from '../types';
-import { SiteConfig } from '../types/siteConfig';
+import { SiteConfig, getResolvedFeatureFlags } from '../types/siteConfig';
 
 export function normalizeWhatsAppDigits(raw?: string | null): string {
   const digits = (raw || '').replace(/\D/g, '');
@@ -32,7 +32,7 @@ export function isStudentApproved(
   if (user.role === 'teacher') return true;
   if (user.isBlocked) return false;
   if (user.approvalStatus === 'rejected') return false;
-  if (siteConfig?.featureFlags?.requireStudentApproval === false) return true;
+  if (getResolvedFeatureFlags(siteConfig).requireStudentApproval === false) return true;
   if (user.approvalStatus === 'approved') return true;
   if (user.approvalStatus === 'pending') return false;
   // Backward compatibility: legacy student accounts created before approval gating had profileCompleted=true and no approvalStatus field

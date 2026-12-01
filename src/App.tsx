@@ -114,11 +114,15 @@ export default function App() {
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        return {
+        const mergedParsed = {
           ...DEFAULT_SITE_CONFIG,
           ...parsed,
           adminEmails: DEFAULT_SITE_CONFIG.adminEmails,
           profileImageUrl: sanitizeProfileImageUrl(parsed?.profileImageUrl),
+        };
+        return {
+          ...mergedParsed,
+          featureFlags: getResolvedFeatureFlags(mergedParsed),
         };
       } catch {
         return DEFAULT_SITE_CONFIG;
@@ -711,10 +715,15 @@ export default function App() {
       (snap) => {
         if (snap.exists()) {
           const data = snap.data() as Partial<SiteConfig>;
+          const snapshotFlags = getResolvedFeatureFlags({
+            ...DEFAULT_SITE_CONFIG,
+            ...data,
+          } as SiteConfig);
           setSiteConfig((prev) => ({
             ...DEFAULT_SITE_CONFIG,
             ...prev,
             ...data,
+            featureFlags: snapshotFlags,
             profileImageUrl: sanitizeProfileImageUrl(data.profileImageUrl ?? ''),
             adminEmails: prev.adminEmails || DEFAULT_SITE_CONFIG.adminEmails,
           }));
@@ -2038,6 +2047,7 @@ export default function App() {
       ...newConfig,
       adminEmails: preservedEmails,
       profileImageUrl: sanitizeProfileImageUrl(newConfig.profileImageUrl),
+      featureFlags: getResolvedFeatureFlags(newConfig),
     };
 
     const ok = await executeAdminCloudWrite(

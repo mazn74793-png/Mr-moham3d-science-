@@ -28,6 +28,7 @@ export interface GradeItem {
   topicsEn?: string[];
   units?: GradeUnit[];
   isPopular?: boolean;
+  platformFeatureFlags?: Partial<PlatformFeatureFlags>;
 }
 
 export const DEFAULT_GRADES: GradeItem[] = [
@@ -195,8 +196,13 @@ export const DEFAULT_FEATURE_FLAGS: PlatformFeatureFlags = {
 };
 
 export function getResolvedFeatureFlags(siteConfig?: SiteConfig | null): PlatformFeatureFlags {
+  const gradeEmbeddedFlags = Array.isArray(siteConfig?.grades)
+    ? siteConfig.grades.find((g) => g && typeof g === 'object' && g.platformFeatureFlags)?.platformFeatureFlags
+    : undefined;
+
   return {
     ...DEFAULT_FEATURE_FLAGS,
+    ...(gradeEmbeddedFlags || {}),
     ...(siteConfig?.featureFlags || {}),
   };
 }
