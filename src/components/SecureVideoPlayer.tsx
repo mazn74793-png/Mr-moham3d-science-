@@ -559,7 +559,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
             if (isPlaying) scheduleHideControls();
           }
         }}
-        className="relative -mx-4 sm:mx-0 sm:rounded-2xl overflow-hidden aspect-video bg-slate-950 shadow-lg select-none group"
+        className="relative rounded-xl sm:rounded-2xl overflow-hidden aspect-video bg-slate-950 shadow-lg select-none group"
         style={{ WebkitUserSelect: 'none', userSelect: 'none' }}
       >
         {isDirectVideo ? (
@@ -968,7 +968,7 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
 
         {/* Security Alert Banner */}
         {securityNotice && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 px-3.5 py-2 rounded-xl bg-rose-600/95 text-white text-xs font-bold shadow-lg flex items-center gap-2 whitespace-nowrap">
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[92%] px-3.5 py-2 rounded-xl bg-rose-600/95 text-white text-xs font-bold shadow-lg flex items-center gap-2 text-center">
             <AlertTriangle className="w-4 h-4 text-amber-200 shrink-0" />
             <span>{securityNotice}</span>
           </div>

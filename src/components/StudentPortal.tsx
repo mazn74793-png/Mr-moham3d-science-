@@ -642,20 +642,21 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         activeQuiz ? 'pb-8' : 'pb-24 lg:pb-12'
       }`}
     >
-      {/* Compact Non-Sticky Student Sub-Header (hidden in distraction-free exam mode) */}
+      {/* Compact Responsive Student Sub-Header (hidden in distraction-free exam mode) */}
       {!activeQuiz && (
       <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-4">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-4">
+          {/* Row 1: Student Identity & Essential Alerts */}
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={onBackToHome}
                 aria-label={lang === 'en' ? 'Back to Home' : 'العودة للرئيسية'}
-                className="min-w-[40px] min-h-[40px] px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors flex items-center justify-center gap-1 text-xs font-bold shrink-0 cursor-pointer"
+                className="hidden sm:flex min-w-[40px] min-h-[40px] px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors items-center justify-center gap-1 text-xs font-bold shrink-0 cursor-pointer"
               >
                 {isRtl ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-                <span className="hidden sm:inline">{lang === 'en' ? 'Home' : 'الرئيسية'}</span>
+                <span>{lang === 'en' ? 'Home' : 'الرئيسية'}</span>
               </button>
 
               {/* Clickable Student Identity Avatar & Title */}
@@ -663,7 +664,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 type="button"
                 onClick={openProfilePage}
                 title={lang === 'en' ? 'Open Profile' : 'فتح الملف الشخصي'}
-                className="flex items-center gap-2.5 min-w-0 text-start group cursor-pointer"
+                className="flex items-center gap-2.5 min-w-0 flex-1 text-start group cursor-pointer"
               >
                 {currentUser.avatarUrl ? (
                   <img
@@ -681,26 +682,24 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   </div>
                 )}
 
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <h1 className="text-sm sm:text-lg font-bold text-slate-900 dark:text-white truncate group-hover:text-teal-600 dark:group-hover:text-teal-400 transition-colors">
-                      {lang === 'en'
-                        ? `Welcome, ${currentUser.name.split(' ')[0]}`
-                        : `مرحباً، ${currentUser.name.split(' ')[0]}`}
-                    </h1>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    <span className="font-semibold text-teal-700 dark:text-teal-400">
+                <div className="min-w-0 flex-1">
+                  <h1 className="text-sm sm:text-lg font-bold text-slate-900 dark:text-white truncate group-hover:text-teal-600 dark:group-hover:text-teal-400 transition-colors">
+                    {lang === 'en'
+                      ? `Welcome, ${currentUser.name.split(' ')[0]}`
+                      : `مرحباً، ${currentUser.name.split(' ')[0]}`}
+                  </h1>
+                  <div className="flex items-center gap-2 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 tabular-nums min-w-0">
+                    <span className="font-semibold text-teal-700 dark:text-teal-400 truncate">
                       {getGradeTitle(selectedGrade)}
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span>
+                    <span className="hidden sm:inline" aria-hidden="true">·</span>
+                    <span className="hidden sm:inline whitespace-nowrap">
                       {lang === 'en'
                         ? `Progress ${progressPercentage}%`
                         : `التقدم ${progressPercentage}%`}
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span>
+                    <span className="hidden sm:inline" aria-hidden="true">·</span>
+                    <span className="hidden sm:inline whitespace-nowrap">
                       {lang === 'en'
                         ? `Score ${studentCumulativeScore}%`
                         : `المعدل ${studentCumulativeScore}%`}
@@ -738,17 +737,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 type="button"
                 onClick={openProfilePage}
                 aria-label={lang === 'en' ? 'My Profile' : 'ملفي الشخصي'}
-                className={`min-h-[40px] px-2.5 sm:px-3 py-1.5 text-xs font-bold rounded-xl border transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                className={`hidden sm:flex min-h-[40px] px-3 py-1.5 text-xs font-bold rounded-xl border transition-colors items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                   activeTab === 'profile'
                     ? 'bg-teal-600 text-white border-teal-600'
                     : 'bg-slate-100 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/60 border-slate-200 dark:border-slate-700 hover:border-teal-300 text-slate-800 dark:text-slate-200'
                 }`}
               >
                 <User className={`w-4 h-4 ${activeTab === 'profile' ? 'text-white' : 'text-teal-600 dark:text-teal-400'}`} />
-                <span className="sm:hidden">{lang === 'en' ? 'Profile' : 'ملفي'}</span>
-                <span className="hidden sm:inline">
-                  {lang === 'en' ? 'Profile' : 'ملفي الشخصي'}
-                </span>
+                <span>{lang === 'en' ? 'Profile' : 'ملفي الشخصي'}</span>
               </button>
 
               {featureFlags.enablePointsSystem && (
@@ -758,11 +754,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     setActiveTab('points');
                     setActiveQuiz(null);
                   }}
-                  className="min-h-[40px] px-3 py-1.5 text-xs font-bold rounded-xl bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 transition-colors flex items-center gap-1.5 cursor-pointer tabular-nums"
+                  className="hidden sm:flex min-h-[40px] px-3 py-1.5 text-xs font-bold rounded-xl bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 transition-colors items-center gap-1.5 cursor-pointer tabular-nums"
                 >
                   <Ticket className="w-4 h-4 text-amber-500" />
                   <span className="font-mono font-extrabold">{currentUser?.points ?? 0}</span>
-                  <span className="hidden sm:inline">{lang === 'en' ? 'Pts' : 'نقطة'}</span>
+                  <span>{lang === 'en' ? 'Pts' : 'نقطة'}</span>
                 </button>
               )}
 
@@ -777,12 +773,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   target="_blank"
                   rel="noopener noreferrer"
                   title={lang === 'en' ? 'WhatsApp Support Team' : 'تواصل مع فريق الدعم على واتساب'}
-                  className="min-h-[40px] px-2.5 sm:px-3 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-colors flex items-center gap-1.5 whitespace-nowrap shadow-xs"
+                  className="hidden sm:flex min-h-[40px] px-3 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-colors items-center gap-1.5 whitespace-nowrap shadow-xs"
                 >
                   <MessageCircle className="w-4 h-4 shrink-0" />
-                  <span className="hidden md:inline">
-                    {lang === 'en' ? 'Support' : 'فريق الدعم'}
-                  </span>
+                  <span>{lang === 'en' ? 'Support' : 'فريق الدعم'}</span>
                 </a>
               )}
 
@@ -790,9 +784,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 <button
                   type="button"
                   onClick={onOpenTeacherDashboard}
-                  className="min-h-[40px] px-3 py-1.5 text-xs font-bold rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  aria-label={lang === 'en' ? 'Admin Dashboard' : 'لوحة المعلم'}
+                  className="min-h-[40px] min-w-[40px] px-2.5 sm:px-3 py-1.5 text-xs font-bold rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
-                  <LayoutDashboard className="w-4 h-4" />
+                  <LayoutDashboard className="w-4 h-4 shrink-0" />
                   <span className="hidden sm:inline">
                     {lang === 'en' ? 'Admin' : 'لوحة المعلم'}
                   </span>
@@ -801,8 +796,60 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             </div>
           </div>
 
+          {/* Row 2 (Mobile Only): Clean Unboxed Stats + Points & WhatsApp Support */}
+          <div className="sm:hidden flex items-center justify-between gap-2 pt-2.5 mt-2.5 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-400 tabular-nums truncate">
+              <span>
+                {lang === 'en'
+                  ? `Progress ${progressPercentage}%`
+                  : `التقدم ${progressPercentage}%`}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {lang === 'en'
+                  ? `Score ${studentCumulativeScore}%`
+                  : `المعدل ${studentCumulativeScore}%`}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {featureFlags.enablePointsSystem && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('points');
+                    setActiveQuiz(null);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="min-h-[34px] px-2.5 py-1 text-[11px] font-bold rounded-lg bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 flex items-center gap-1 cursor-pointer tabular-nums"
+                >
+                  <Ticket className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <span className="font-mono font-extrabold">{currentUser?.points ?? 0}</span>
+                  <span>{lang === 'en' ? 'Pts' : 'نقطة'}</span>
+                </button>
+              )}
+
+              {featureFlags.enableWhatsAppSupport && (
+                <a
+                  href={buildWhatsAppSupportUrl(
+                    siteConfig,
+                    lang === 'en'
+                      ? `Hello Support Team, I am student ${currentUser.name} (${getGradeTitle(selectedGrade)}) and need support.`
+                      : `السلام عليكم فريق الدعم، أنا الطالب ${currentUser.name} (${getGradeTitle(selectedGrade)}) وأحتاج مساعدة.`
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[34px] px-2.5 py-1 text-[11px] font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1 whitespace-nowrap"
+                >
+                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{lang === 'en' ? 'Support' : 'الدعم'}</span>
+                </a>
+              )}
+            </div>
+          </div>
+
           {/* Slim Curriculum Progress Bar */}
-          <div className="mt-3 w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+          <div className="mt-2.5 sm:mt-3 w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
             <div
               className="h-full bg-teal-600 dark:bg-teal-500 rounded-full transition-all duration-300"
               style={{ width: `${progressPercentage}%` }}
@@ -834,7 +881,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
         {/* Desktop Segmented Navigation & Teacher Grade Switcher (hidden in distraction-free exam mode) */}
         {!activeQuiz && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className={`${isTeacher ? 'flex' : 'hidden lg:flex'} flex-col sm:flex-row sm:items-center justify-between gap-3`}>
           {/* Desktop Module Tabs */}
           <div className="hidden lg:flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
             <button
@@ -940,50 +987,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             )}
           </div>
 
-          {/* Mobile / Tablet Quick Scrollable Strip */}
-          <div className="flex lg:hidden items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-            {[
-              { id: 'lectures' as const, visible: true, label: lang === 'en' ? 'Lectures' : `المحاضرات (${filteredLectures.length})`, icon: Video },
-              { id: 'quizzes' as const, visible: featureFlags.enableQuizzes, label: lang === 'en' ? 'Quizzes' : `الامتحانات (${filteredQuizzes.length})`, icon: Award },
-              { id: 'files' as const, visible: featureFlags.enableHandouts, label: lang === 'en' ? 'Handouts' : `الملازم (${filteredAttachments.length})`, icon: FileText },
-              { id: 'points' as const, visible: featureFlags.enablePointsSystem, label: lang === 'en' ? 'Points' : 'النقاط والأكواد', icon: Ticket },
-              { id: 'notifications' as const, visible: featureFlags.enableNotifications, label: lang === 'en' ? `Notices (${visibleNotifications.length})` : `الإشعارات (${visibleNotifications.length})`, icon: Bell },
-            ]
-              .filter((item) => item.visible)
-              .map((item) => {
-              const IconComp = item.icon;
-              const isSelected =
-                item.id === 'quizzes' ? activeTab === 'quizzes' || Boolean(activeQuiz) : activeTab === item.id && !activeQuiz;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    if (item.id !== 'quizzes') setActiveQuiz(null);
-                  }}
-                  className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap flex items-center gap-1.5 border transition-colors cursor-pointer shrink-0 ${
-                    isSelected
-                      ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
-                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
-                  }`}
-                >
-                  <IconComp className="w-3.5 h-3.5" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
           {/* Teacher Grade Preview Switcher */}
           {isTeacher && (
-            <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl self-start sm:self-auto overflow-x-auto max-w-full">
+            <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl self-stretch sm:self-auto overflow-x-auto no-scrollbar max-w-full">
               {resolvedGrades.map((g) => (
                 <button
                   key={g.id}
                   type="button"
                   onClick={() => setSelectedGrade(g.id)}
-                  className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     selectedGrade === g.id
                       ? 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-300 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400'
@@ -1099,10 +1111,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           <div className="order-1 lg:order-2">
             {/* 1. LECTURES TAB */}
             {activeTab === 'lectures' && !activeQuiz && (
-              <div className="space-y-5">
-                {/* Interactive Chapters / Units Overview Grid */}
+              <div className="flex flex-col gap-5">
+                {/* Interactive Chapters / Units Overview (Horizontal rail on mobile, grid on desktop, ordered below player on mobile) */}
                 {gradeUnits.length > 0 && (
-                  <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 space-y-3.5">
+                  <div className="order-2 lg:order-1 bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
                         <Layers className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
@@ -1125,7 +1137,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    <div className="flex sm:grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5 overflow-x-auto sm:overflow-visible no-scrollbar snap-x pb-1 sm:pb-0">
                       {gradeUnits.map((u, uIdx) => {
                         const unitLecs = getLecturesInUnit(filteredLectures, u);
                         if (unitLecs.length === 0 && !isTeacher) return null;
@@ -1155,7 +1167,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                 setActiveLecture(firstAvailable);
                               }
                             }}
-                            className={`p-3.5 rounded-xl border text-start transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
+                            className={`min-w-[225px] sm:min-w-0 snap-start shrink-0 sm:shrink p-3.5 rounded-xl border text-start transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
                               active
                                 ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-600 text-teal-950 dark:text-teal-100 shadow-xs'
                                 : 'bg-slate-50/70 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800 hover:border-teal-400 text-slate-800 dark:text-slate-200'
@@ -1213,7 +1225,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                <div className="order-1 lg:order-2 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
                   <div id="videoPlayerSection" className="lg:col-span-8 space-y-5">
                     {activeLecture ? (
                       isLectureUnlocked(activeLecture) ? (
@@ -1332,7 +1344,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                 </div>
 
                                 {activeLecture.pdfUrl && activeLecture.pdfUrl !== '#' ? (
-                                  <div className="flex items-center gap-2 shrink-0">
+                                  <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto shrink-0">
                                     <button
                                       type="button"
                                       onClick={() => setLecturePdfPreviewOpen((p) => !p)}
@@ -2258,6 +2270,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             onClick={() => {
               setActiveTab('lectures');
               setActiveQuiz(null);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
               activeTab === 'lectures' && !activeQuiz
@@ -2272,7 +2285,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           {featureFlags.enableQuizzes && (
             <button
               type="button"
-              onClick={() => setActiveTab('quizzes')}
+              onClick={() => {
+                setActiveTab('quizzes');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
               className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
                 activeTab === 'quizzes' || activeQuiz
                   ? 'text-teal-600 dark:text-teal-400'
@@ -2290,6 +2306,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               onClick={() => {
                 setActiveTab('points');
                 setActiveQuiz(null);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
                 activeTab === 'points'
@@ -2308,6 +2325,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               onClick={() => {
                 setActiveTab('files');
                 setActiveQuiz(null);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
                 activeTab === 'files'

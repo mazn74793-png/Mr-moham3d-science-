@@ -81,23 +81,23 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-teal-100/80 dark:border-slate-800 transition-colors duration-200">
-      <div className="max-w-7xl mx-auto px-2.5 xs:px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-1.5 xs:gap-2 sm:gap-4 w-full">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-20 flex items-center justify-between gap-2 sm:gap-4 w-full">
 
         {/* Zone 1: Brand Wordmark & Monogram */}
         <div 
           onClick={handleGoHome}
           className="flex items-center gap-2 sm:gap-3 cursor-pointer group shrink-0 select-none min-w-0"
         >
-          <div className="relative w-9 h-9 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br from-teal-600 via-teal-700 to-teal-800 dark:from-teal-500 dark:to-teal-700 flex items-center justify-center text-white font-bold text-sm sm:text-base shadow-sm shadow-teal-700/25 group-hover:scale-105 transition-transform shrink-0">
+          <div className="relative w-8 h-8 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-gradient-to-br from-teal-600 via-teal-700 to-teal-800 dark:from-teal-500 dark:to-teal-700 flex items-center justify-center text-white font-bold text-xs sm:text-base shadow-sm shadow-teal-700/25 group-hover:scale-105 transition-transform shrink-0">
             <span className="font-cairo tracking-tighter">{monogram}</span>
-            <div className="absolute -bottom-1 -right-1 w-3.5 h-3.5 bg-amber-500 rounded-full flex items-center justify-center text-[7px] text-white font-mono shadow">
+            <div className="hidden sm:flex absolute -bottom-1 -right-1 w-3.5 h-3.5 bg-amber-500 rounded-full items-center justify-center text-[7px] text-white font-mono shadow">
               ⚗
             </div>
           </div>
           
           <div className="flex flex-col min-w-0 justify-center">
-            <div className="flex items-center gap-1">
-              <span className="font-cairo text-xs xs:text-sm sm:text-base lg:text-lg font-bold tracking-tight text-slate-900 dark:text-white group-hover:text-teal-600 dark:group-hover:text-teal-400 transition-colors whitespace-nowrap">
+            <div className="flex items-center gap-1 min-w-0">
+              <span className="font-cairo text-xs xs:text-sm sm:text-base lg:text-lg font-bold tracking-tight text-slate-900 dark:text-white group-hover:text-teal-600 dark:group-hover:text-teal-400 transition-colors whitespace-nowrap truncate max-w-[130px] xs:max-w-[175px] sm:max-w-none">
                 {teacherDisplayName}
               </span>
             </div>
@@ -165,13 +165,13 @@ export const Navbar: React.FC<NavbarProps> = ({
         </nav>
 
         {/* Zone 3: Mobile & Desktop Actions (Tight, perfectly balanced in both RTL and LTR, tailored for iPhone & all screens) */}
-        <div className="flex items-center gap-1 xs:gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           
           {/* Language Toggle Button (AR | EN) with compact mobile mode */}
           <button
             onClick={toggleLang}
             title={lang === 'ar' ? 'Switch to English' : 'التحويل للغة العربية'}
-            className="h-9 px-2 sm:px-2.5 text-xs font-bold rounded-xl text-teal-800 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 border border-teal-200 dark:border-teal-800 transition-all flex items-center gap-1 cursor-pointer shrink-0"
+            className="h-8 sm:h-9 px-2 sm:px-2.5 text-xs font-bold rounded-xl text-teal-800 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 border border-teal-200 dark:border-teal-800 transition-all flex items-center gap-1 cursor-pointer shrink-0"
           >
             <Globe className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
             <span className="font-mono text-[11px] sm:text-xs">
@@ -184,7 +184,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             onClick={onToggleTheme}
             aria-label={lang === 'en' ? 'Toggle Theme' : 'تبديل المظهر'}
-            className="h-9 w-9 flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer shrink-0"
+            className="h-8 w-8 sm:h-9 sm:w-9 flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer shrink-0"
           >
             {darkMode ? (
               <Sun className="w-4 h-4 text-amber-400" />
@@ -195,21 +195,21 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* User Profile or Google Sign In */}
           {currentUser ? (
-            <div className="flex items-center gap-1 xs:gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <div 
                 onClick={() => onNavigate(isTeacherOrAdmin ? 'teacher' : 'student')}
-                className="h-9 flex items-center gap-1.5 px-1.5 sm:px-2.5 rounded-xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 cursor-pointer hover:border-teal-400 transition-colors shrink-0"
+                className="h-8 sm:h-9 flex items-center gap-1.5 px-1.5 sm:px-2.5 rounded-xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 cursor-pointer hover:border-teal-400 transition-colors shrink-0"
                 title={lang === 'en' ? 'Open Dashboard' : 'فتح لوحة التحكم'}
               >
                 {currentUser.avatarUrl ? (
                   <img
                     src={currentUser.avatarUrl}
                     alt={currentUser.name}
-                    className="w-6 h-6 rounded-full object-cover border border-teal-400 shrink-0"
+                    className="w-5 h-5 sm:w-6 sm:h-6 rounded-full object-cover border border-teal-400 shrink-0"
                     referrerPolicy="no-referrer"
                   />
                 ) : (
-                  <div className="w-6 h-6 rounded-full bg-teal-600 text-white flex items-center justify-center text-xs font-bold font-cairo shrink-0">
+                  <div className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-teal-600 text-white flex items-center justify-center text-[11px] sm:text-xs font-bold font-cairo shrink-0">
                     {currentUser.name.charAt(0)}
                   </div>
                 )}
@@ -244,7 +244,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 onClick={onLogout}
                 title={t('nav.logout')}
-                className="h-9 w-9 flex items-center justify-center rounded-xl text-slate-500 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 border border-slate-200 dark:border-slate-800 transition-colors cursor-pointer shrink-0"
+                className="hidden sm:flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 border border-slate-200 dark:border-slate-800 transition-colors cursor-pointer shrink-0"
               >
                 <LogOut className="w-4 h-4" />
               </button>
