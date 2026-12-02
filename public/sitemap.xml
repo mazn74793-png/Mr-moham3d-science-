@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://moham3d-mostafa.vercel.app/</loc>
+    <lastmod>2026-12-02</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>1.0</priority>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://moham3d-mostafa.vercel.app/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://moham3d-mostafa.vercel.app/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://moham3d-mostafa.vercel.app/" />
+    <image:image>
+      <image:loc>https://moham3d-mostafa.vercel.app/og-image.jpg</image:loc>
+      <image:title>منصة مستر محمد مصطفى - الكيمياء والعلوم للثانوية العامة</image:title>
+      <image:caption>منصة مستر محمد مصطفى لتدريس الكيمياء والعلوم لمدارس اللغات والتجريبي دفعة 2026</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://moham3d-mostafa.vercel.app/icon-512x512.png</image:loc>
+      <image:title>شعار منصة مستر محمد مصطفى</image:title>
+      <image:caption>صورة وشعار منصة مستر محمد مصطفى - قيصر الكيمياء والعلوم</image:caption>
+    </image:image>
+  </url>
+</urlset>

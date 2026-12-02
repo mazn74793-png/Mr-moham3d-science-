@@ -9,7 +9,7 @@
       "destination": "https://gen-lang-client-0306518459.firebaseapp.com/__/firebase/$1"
     },
     {
-      "source": "/((?!__/|api/|sw\\.js|assets/|images/|uploads/|favicon\\.svg|logo\\.svg).*)",
+      "source": "/((?!__/|api/|sw\\.js|assets/|images/|uploads/|favicon\\.ico|favicon\\.svg|logo\\.svg|icon-.*\\.png|apple-touch-icon\\.png|site-logo\\.png|og-image\\.jpg|site\\.webmanifest|robots\\.txt|sitemap\\.xml|googleed4c33e31fee8f7b\\.html).*)",
       "destination": "/index.html"
     }
   ]

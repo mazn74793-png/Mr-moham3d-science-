@@ -63,7 +63,7 @@ export const Footer: React.FC<FooterProps> = ({
               </div>
               <div>
                 <h3 className="text-xl font-bold text-white">
-                  {lang === 'en' ? 'Mr. Mohamed Mostafa' : `أ/ ${siteConfig.teacherName}`}
+                  {lang === 'en' ? 'Mr. Mohamed Mostafa Platform' : `منصة مستر ${siteConfig.teacherName}`}
                 </h3>
                 <p className="text-xs text-teal-400">
                   {lang === 'en'

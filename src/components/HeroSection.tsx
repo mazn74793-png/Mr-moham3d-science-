@@ -219,7 +219,11 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                     <img
                       ref={imgRef}
                       src={optimizedHeroSrc}
-                      alt={siteConfig.teacherName}
+                      alt={
+                        lang === 'en'
+                          ? 'Mr. Mohamed Mostafa Platform - Senior Chemistry & Science Educator'
+                          : `منصة مستر محمد مصطفى - أ/ ${siteConfig.teacherName} مدرس الكيمياء والعلوم`
+                      }
                       loading="eager"
                       fetchPriority="high"
                       decoding="sync"
