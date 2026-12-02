@@ -79,8 +79,8 @@ service cloud.firestore {
     }
 
     function isValidCreatedAtOnUpdate() {
-      return ('createdAt' in existing() && incoming().createdAt == existing().createdAt) ||
-        (!('createdAt' in existing()) && incoming().createdAt == request.time);
+      return ('createdAt' in existing() && existing().createdAt != null && incoming().createdAt == existing().createdAt) ||
+        ((!('createdAt' in existing()) || existing().createdAt == null) && incoming().createdAt == request.time);
     }
 
     // ==========================================
@@ -296,8 +296,8 @@ service cloud.firestore {
         data.maxUses is number && data.maxUses > 0 && data.maxUses <= 100000 &&
         data.usedCount is number && data.usedCount >= 0 && data.usedCount <= data.maxUses &&
         data.active is bool &&
-        (!('label' in data) || (data.label is string && data.label.size() <= 150)) &&
-        (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 150)) &&
+        (!('label' in data) || data.label == null || (data.label is string && data.label.size() <= 150)) &&
+        (!('createdBy' in data) || data.createdBy == null || (data.createdBy is string && data.createdBy.size() <= 150)) &&
         data.createdAtDate is string && data.createdAtDate.size() <= 50;
     }
 
@@ -308,6 +308,32 @@ service cloud.firestore {
         data.studentName is string && data.studentName.size() <= 200 &&
         data.code is string && data.code == codeId && data.code.size() <= 64 &&
         data.points is number && data.points > 0 && data.points <= 100000;
+    }
+
+    function isValidRedemptionAgainstCode(incomingData, codeDoc, afterCodeDoc) {
+      return codeDoc.active == true &&
+        codeDoc.usedCount is number &&
+        codeDoc.maxUses is number &&
+        codeDoc.usedCount < codeDoc.maxUses &&
+        codeDoc.points is number &&
+        incomingData.points == codeDoc.points &&
+        afterCodeDoc.usedCount == codeDoc.usedCount + 1;
+    }
+
+    function isValidStudentCodeCredit(incomingData, existingData, codePoints) {
+      return codePoints is number &&
+        codePoints > 0 &&
+        (
+          ((!('points' in existingData) || existingData.points == null) && incomingData.points == codePoints) ||
+          ('points' in existingData && existingData.points is number && incomingData.points == existingData.points + codePoints)
+        );
+    }
+
+    function isValidStudentSpend(incomingData, existingData, itemData, requireActive) {
+      return (!requireActive || itemData.active == true) &&
+        itemData.pointsCost is number &&
+        itemData.pointsCost > 0 &&
+        incomingData.points == existingData.points - itemData.pointsCost;
     }
 
     function isValidPointReward(data) {
@@ -441,7 +467,6 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isAdmin() && isValidId(codeId) && isValidRedeemCode(incoming()) && incoming().id == codeId && incoming().code == codeId && incoming().usedCount == 0 && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(codeId) && isValidRedeemCode(incoming()) && incoming().id == existing().id && incoming().code == existing().code && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time && (
-        isAdmin() ||
         (
           isSignedIn() &&
           incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt', 'createdAt']) &&
@@ -450,7 +475,8 @@ service cloud.firestore {
           incoming().usedCount == existing().usedCount + 1 &&
           !exists(/databases/$(database)/documents/redeemCodes/$(codeId)/redemptions/$(request.auth.uid)) &&
           existsAfter(/databases/$(database)/documents/redeemCodes/$(codeId)/redemptions/$(request.auth.uid))
-        )
+        ) ||
+        isAdmin()
       );
       allow delete: if isAdmin() && isValidId(codeId);
 
@@ -463,12 +489,13 @@ service cloud.firestore {
           isValidId(studentUid) &&
           request.auth.uid == studentUid &&
           isValidCodeRedemption(incoming(), codeId, studentUid) &&
+          incoming().redeemedAt == request.time &&
           !exists(/databases/$(database)/documents/redeemCodes/$(codeId)/redemptions/$(studentUid)) &&
-          get(/databases/$(database)/documents/redeemCodes/$(codeId)).data.active == true &&
-          get(/databases/$(database)/documents/redeemCodes/$(codeId)).data.usedCount < get(/databases/$(database)/documents/redeemCodes/$(codeId)).data.maxUses &&
-          incoming().points == get(/databases/$(database)/documents/redeemCodes/$(codeId)).data.points &&
-          getAfter(/databases/$(database)/documents/redeemCodes/$(codeId)).data.usedCount == get(/databases/$(database)/documents/redeemCodes/$(codeId)).data.usedCount + 1 &&
-          incoming().redeemedAt == request.time;
+          isValidRedemptionAgainstCode(
+            incoming(),
+            get(/databases/$(database)/documents/redeemCodes/$(codeId)).data,
+            getAfter(/databases/$(database)/documents/redeemCodes/$(codeId)).data
+          );
         allow update, delete: if isAdmin() && isValidId(codeId) && isValidId(studentUid);
       }
     }
@@ -495,7 +522,6 @@ service cloud.firestore {
         )
       ) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isSignedIn() && isValidId(studentId) && isValidStudent(incoming()) && (
-        isAdmin() ||
         (
           request.auth.uid == studentId &&
           incoming().id == existing().id &&
@@ -536,9 +562,10 @@ service cloud.firestore {
                   isValidId(incoming().lastRedeemedCode) &&
                   !exists(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)/redemptions/$(request.auth.uid)) &&
                   existsAfter(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)/redemptions/$(request.auth.uid)) &&
-                  (
-                    ((!('points' in existing()) || existing().points == null) && incoming().points == get(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)).data.points) ||
-                    ('points' in existing() && existing().points is number && incoming().points == existing().points + get(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)).data.points)
+                  isValidStudentCodeCredit(
+                    incoming(),
+                    existing(),
+                    get(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)).data.points
                   )
                 ) ||
                 // Action 3: Spend Points to Unlock Lecture, Handout, or Reward
@@ -555,29 +582,38 @@ service cloud.firestore {
                   (
                     (
                       incoming().lastSpendTargetType == 'lecture' &&
-                      get(/databases/$(database)/documents/lectures/$(incoming().lastSpendTargetId)).data.pointsCost is number &&
-                      get(/databases/$(database)/documents/lectures/$(incoming().lastSpendTargetId)).data.pointsCost > 0 &&
-                      incoming().points == existing().points - get(/databases/$(database)/documents/lectures/$(incoming().lastSpendTargetId)).data.pointsCost
+                      isValidStudentSpend(
+                        incoming(),
+                        existing(),
+                        get(/databases/$(database)/documents/lectures/$(incoming().lastSpendTargetId)).data,
+                        false
+                      )
                     ) ||
                     (
                       incoming().lastSpendTargetType == 'attachment' &&
-                      get(/databases/$(database)/documents/attachments/$(incoming().lastSpendTargetId)).data.pointsCost is number &&
-                      get(/databases/$(database)/documents/attachments/$(incoming().lastSpendTargetId)).data.pointsCost > 0 &&
-                      incoming().points == existing().points - get(/databases/$(database)/documents/attachments/$(incoming().lastSpendTargetId)).data.pointsCost
+                      isValidStudentSpend(
+                        incoming(),
+                        existing(),
+                        get(/databases/$(database)/documents/attachments/$(incoming().lastSpendTargetId)).data,
+                        false
+                      )
                     ) ||
                     (
                       incoming().lastSpendTargetType == 'reward' &&
-                      get(/databases/$(database)/documents/rewards/$(incoming().lastSpendTargetId)).data.active == true &&
-                      get(/databases/$(database)/documents/rewards/$(incoming().lastSpendTargetId)).data.pointsCost is number &&
-                      get(/databases/$(database)/documents/rewards/$(incoming().lastSpendTargetId)).data.pointsCost > 0 &&
-                      incoming().points == existing().points - get(/databases/$(database)/documents/rewards/$(incoming().lastSpendTargetId)).data.pointsCost
+                      isValidStudentSpend(
+                        incoming(),
+                        existing(),
+                        get(/databases/$(database)/documents/rewards/$(incoming().lastSpendTargetId)).data,
+                        true
+                      )
                     )
                   )
                 )
               )
             )
           )
-        )
+        ) ||
+        isAdmin()
       ) && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(studentId);
     }

@@ -1603,7 +1603,12 @@ async function ensureStudentCloudDocExists(student: UserProfile): Promise<string
   } else if (isTeacherPreview) {
     const existingData = snap.data() as Record<string, any>;
     const hasNullField = Object.values(existingData).some((v) => v === null);
-    if (hasNullField || !existingData.createdAt || existingData.approvalStatus !== 'approved') {
+    if (
+      hasNullField ||
+      !existingData.createdAt ||
+      existingData.approvalStatus !== 'approved' ||
+      existingData.role !== 'student'
+    ) {
       await saveStudentToCloud(
         {
           ...student,
@@ -1641,18 +1646,27 @@ export async function redeemCodeForStudent(
     throw new Error('يرجى تسجيل الدخول أولاً لتفعيل الأكواد واستخدام محفظة النقاط بأمان.');
   }
 
+  let currentStep: 'ensureStudent' | 'txRead' | 'txCommit' = 'ensureStudent';
+  let diagMeta: {
+    approvalStatus?: string;
+    role?: string;
+    codeActive?: boolean;
+  } = {};
+
   const executeRedemption = async (): Promise<{
     pointsAdded: number;
     newBalance: number;
     code: string;
     updatedStudent: UserProfile;
   }> => {
+    currentStep = 'ensureStudent';
     const uid = await ensureStudentCloudDocExists(student);
     const codeRef = doc(db, 'redeemCodes', cleanCode);
     const redemptionRef = doc(db, 'redeemCodes', cleanCode, 'redemptions', uid);
     const studentRef = doc(db, 'students', uid);
 
     return await runTransaction(db, async (tx) => {
+      currentStep = 'txRead';
       const [codeSnap, redemptionSnap, studentSnap] = await Promise.all([
         tx.get(codeRef),
         tx.get(redemptionRef),
@@ -1664,11 +1678,14 @@ export async function redeemCodeForStudent(
       }
 
       const codeData = codeSnap.data() as RedeemCode & { createdAt?: unknown };
+      diagMeta.codeActive = Boolean(codeData.active);
       if (!codeData.active) {
         throw new Error('هذا الكود متوقف حالياً من قبل الإدارة.');
       }
-      const currentUsedCount = Math.max(0, Math.round(Number(codeData.usedCount) || 0));
-      const maxUses = Math.max(1, Math.round(Number(codeData.maxUses) || 1));
+      const rawUsedCount = Number(codeData.usedCount);
+      const currentUsedCount = Number.isFinite(rawUsedCount) && rawUsedCount >= 0 ? rawUsedCount : 0;
+      const rawMaxUses = Number(codeData.maxUses);
+      const maxUses = Number.isFinite(rawMaxUses) && rawMaxUses >= 1 ? rawMaxUses : 1;
       if (currentUsedCount >= maxUses) {
         throw new Error('عذراً، تم استهلاك الحد الأقصى لاستخدامات هذا الكود بالكامل.');
       }
@@ -1680,6 +1697,8 @@ export async function redeemCodeForStudent(
       }
 
       const currentStudent = studentSnap.data() as UserProfile & { createdAt?: unknown };
+      diagMeta.approvalStatus = currentStudent.approvalStatus || 'none';
+      diagMeta.role = currentStudent.role;
       if (currentStudent.isBlocked) {
         throw new Error('هذا الحساب محظور من الإدارة ولا يمكنه شحن الأكواد.');
       }
@@ -1687,8 +1706,14 @@ export async function redeemCodeForStudent(
         throw new Error('تم رفض تفعيل هذا الحساب من الإدارة، يرجى التواصل مع الدعم.');
       }
 
-      const currentPoints = Math.max(0, Math.round(Number(currentStudent.points) || 0));
-      const rewardPoints = Math.max(1, Math.round(Number(codeData.points) || 0));
+      const rawCodePoints = Number(codeData.points);
+      if (!Number.isFinite(rawCodePoints) || rawCodePoints <= 0) {
+        throw new Error('قيمة النقاط المسجلة لهذا الكود غير صالحة، يرجى مراجعة الإدارة.');
+      }
+      const rewardPoints = rawCodePoints;
+      const rawCurrentPoints = Number(currentStudent.points);
+      const currentPoints =
+        Number.isFinite(rawCurrentPoints) && rawCurrentPoints >= 0 ? rawCurrentPoints : 0;
       const newBalance = currentPoints + rewardPoints;
 
       const historyEntry: PointsHistoryEntry = stripUndefinedDeep({
@@ -1709,6 +1734,7 @@ export async function redeemCodeForStudent(
       const safeStudentName =
         String(currentStudent.name || student.name || 'طالب').trim().slice(0, 200) || 'طالب';
 
+      currentStep = 'txCommit';
       tx.set(redemptionRef, {
         uid,
         studentName: safeStudentName,
@@ -1755,21 +1781,31 @@ export async function redeemCodeForStudent(
     return await executeRedemption();
   } catch (err: any) {
     const details = extractFirestoreErrorDetails(err);
-    if (details.isPermissionDenied) {
+    if (details.isPermissionDenied || details.isUnauthenticated) {
       try {
+        try {
+          await reload(fbUser);
+        } catch {}
         await fbUser.getIdToken(true);
         return await executeRedemption();
       } catch (retryErr: any) {
         const retryDetails = extractFirestoreErrorDetails(retryErr);
-        if (retryDetails.isPermissionDenied) {
-          console.error('Redeem code permission denied:', {
-            code: cleanCode,
-            uid: fbUser.uid,
-            email: fbUser.email,
-            rawMessage: retryDetails.rawMessage,
-          });
+        if (retryDetails.isPermissionDenied || retryDetails.isUnauthenticated) {
+          try {
+            handleFirestoreError(
+              retryErr,
+              OperationType.WRITE,
+              `redeemCodes/${cleanCode}/redemptions/${fbUser.uid}`
+            );
+          } catch {}
+
+          if (diagMeta.approvalStatus === 'pending') {
+            throw new Error(
+              'حسابك لا يزال بانتظار موافقة الإدارة في السحابة قبل التمكن من شحن الأكواد.'
+            );
+          }
           throw new Error(
-            'تعذر شحن الكود بسبب صلاحيات الحساب السحابية. تأكد من موافقة الإدارة على حسابك أو أعد تسجيل الدخول ثم حاول مرة أخرى.'
+            `تعذر شحن الكود بسبب صلاحيات الحساب السحابية. تأكد من موافقة الإدارة على حسابك أو أعد تسجيل الدخول ثم حاول مرة أخرى. [${currentStep} | ${diagMeta.role || student.role} | ${diagMeta.approvalStatus || 'unknown'}]`
           );
         }
         throw retryErr;
@@ -1783,7 +1819,8 @@ export async function unlockLectureWithPoints(
   lecture: Lecture,
   student: UserProfile
 ): Promise<UserProfile> {
-  const cost = Math.max(0, Math.round(Number(lecture.pointsCost) || 0));
+  const rawCost = Number(lecture.pointsCost);
+  const cost = Number.isFinite(rawCost) && rawCost > 0 ? rawCost : 0;
   if (cost <= 0) {
     throw new Error('هذه المحاضرة لا تتطلب نقاط لفتحها.');
   }
@@ -1797,7 +1834,7 @@ export async function unlockLectureWithPoints(
       throw new Error('تعذر الوصول لبيانات المحفظة السحابية.');
     }
 
-    const currentStudent = studentSnap.data() as UserProfile;
+    const currentStudent = studentSnap.data() as UserProfile & { createdAt?: unknown };
     const unlockedIds = currentStudent.unlockedLectureIds || [];
     if (unlockedIds.includes(lecture.id)) {
       return { ...currentStudent, id: uid };
@@ -1821,14 +1858,18 @@ export async function unlockLectureWithPoints(
     };
     const nextHistory = [entry, ...(currentStudent.pointsHistory || [])].slice(0, 50);
 
-    tx.update(studentRef, {
+    const payload: Record<string, any> = {
       points: newBalance,
       unlockedLectureIds: nextUnlocked,
       pointsHistory: nextHistory,
       lastSpendTargetType: 'lecture',
       lastSpendTargetId: lecture.id,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (!currentStudent.createdAt) {
+      payload.createdAt = serverTimestamp();
+    }
+    tx.update(studentRef, payload);
 
     return {
       ...currentStudent,
@@ -1844,7 +1885,8 @@ export async function unlockAttachmentWithPoints(
   file: AttachmentFile,
   student: UserProfile
 ): Promise<UserProfile> {
-  const cost = Math.max(0, Math.round(Number(file.pointsCost) || 0));
+  const rawCost = Number(file.pointsCost);
+  const cost = Number.isFinite(rawCost) && rawCost > 0 ? rawCost : 0;
   if (cost <= 0) {
     throw new Error('هذه المذكرة مجانية ولا تتطلب نقاط.');
   }
@@ -1858,7 +1900,7 @@ export async function unlockAttachmentWithPoints(
       throw new Error('تعذر الوصول لبيانات المحفظة السحابية.');
     }
 
-    const currentStudent = studentSnap.data() as UserProfile;
+    const currentStudent = studentSnap.data() as UserProfile & { createdAt?: unknown };
     const unlockedIds = currentStudent.unlockedAttachmentIds || [];
     if (unlockedIds.includes(file.id)) {
       return { ...currentStudent, id: uid };
@@ -1882,14 +1924,18 @@ export async function unlockAttachmentWithPoints(
     };
     const nextHistory = [entry, ...(currentStudent.pointsHistory || [])].slice(0, 50);
 
-    tx.update(studentRef, {
+    const payload: Record<string, any> = {
       points: newBalance,
       unlockedAttachmentIds: nextUnlocked,
       pointsHistory: nextHistory,
       lastSpendTargetType: 'attachment',
       lastSpendTargetId: file.id,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (!currentStudent.createdAt) {
+      payload.createdAt = serverTimestamp();
+    }
+    tx.update(studentRef, payload);
 
     return {
       ...currentStudent,
@@ -1905,7 +1951,8 @@ export async function claimRewardWithPoints(
   reward: PointReward,
   student: UserProfile
 ): Promise<UserProfile> {
-  const cost = Math.max(1, Math.round(Number(reward.pointsCost) || 0));
+  const rawCost = Number(reward.pointsCost);
+  const cost = Number.isFinite(rawCost) && rawCost > 0 ? rawCost : 1;
   const uid = await ensureStudentCloudDocExists(student);
   const studentRef = doc(db, 'students', uid);
 
@@ -1915,7 +1962,7 @@ export async function claimRewardWithPoints(
       throw new Error('تعذر الوصول لبيانات المحفظة السحابية.');
     }
 
-    const currentStudent = studentSnap.data() as UserProfile;
+    const currentStudent = studentSnap.data() as UserProfile & { createdAt?: unknown };
     const claimedIds = currentStudent.claimedRewardIds || [];
     if (claimedIds.includes(reward.id)) {
       throw new Error('لقد قمت باستبدال هذه المكافأة بالفعل.');
@@ -1939,14 +1986,18 @@ export async function claimRewardWithPoints(
     };
     const nextHistory = [entry, ...(currentStudent.pointsHistory || [])].slice(0, 50);
 
-    tx.update(studentRef, {
+    const payload: Record<string, any> = {
       points: newBalance,
       claimedRewardIds: nextClaimed,
       pointsHistory: nextHistory,
       lastSpendTargetType: 'reward',
       lastSpendTargetId: reward.id,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (!currentStudent.createdAt) {
+      payload.createdAt = serverTimestamp();
+    }
+    tx.update(studentRef, payload);
 
     return {
       ...currentStudent,
