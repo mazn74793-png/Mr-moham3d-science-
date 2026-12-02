@@ -23,6 +23,8 @@ import {
 } from 'firebase/auth';
 import {
   initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   collection,
   doc,
   getDoc,
@@ -35,6 +37,7 @@ import {
   serverTimestamp,
   runTransaction,
   writeBatch,
+  Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
@@ -67,14 +70,33 @@ const runtimeFirebaseConfig = {
 };
 
 const app = initializeApp(runtimeFirebaseConfig);
-export const db = initializeFirestore(
-  app,
-  {
-    experimentalAutoDetectLongPolling: true,
-    ignoreUndefinedProperties: true,
-  },
-  firebaseConfig.firestoreDatabaseId
-);
+
+function createFirestoreInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+        experimentalAutoDetectLongPolling: true,
+        ignoreUndefinedProperties: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return initializeFirestore(
+      app,
+      {
+        experimentalAutoDetectLongPolling: true,
+        ignoreUndefinedProperties: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  }
+}
+
+export const db = createFirestoreInstance();
 
 let lastCloudWriteError: string | null = null;
 
@@ -96,7 +118,11 @@ async function testConnection(): Promise<void> {
     }
   }
 }
-testConnection();
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    testConnection();
+  }, 50);
+}
 
 function createPersistentAuth(): Auth {
   try {
@@ -1623,6 +1649,48 @@ async function ensureStudentCloudDocExists(student: UserProfile): Promise<string
         true
       );
     }
+  } else {
+    const existingData = snap.data() as Record<string, any>;
+    const repair1A: Record<string, any> = {};
+    if (existingData.uid !== uid) {
+      repair1A.uid = uid;
+    }
+    if (
+      typeof existingData.name !== 'string' ||
+      !existingData.name.trim() ||
+      existingData.name.length > 200
+    ) {
+      repair1A.name = String(student.name || fbUser.displayName || 'طالب منصة')
+        .trim()
+        .slice(0, 200) || 'طالب منصة';
+    }
+    if (typeof existingData.phone !== 'string' || existingData.phone.length > 50) {
+      repair1A.phone = String(student.phone || '').slice(0, 50);
+    }
+    if (typeof existingData.profileCompleted !== 'boolean') {
+      repair1A.profileCompleted = Boolean(student.profileCompleted);
+    }
+    if (
+      existingData.grade !== undefined &&
+      existingData.grade !== null &&
+      existingData.grade !== '' &&
+      (typeof existingData.grade !== 'string' ||
+        existingData.grade.length > 64 ||
+        !/^[a-zA-Z0-9_\-]+$/.test(existingData.grade))
+    ) {
+      repair1A.grade = sanitizeGradeId(String(existingData.grade || student.grade || 'third'));
+    }
+    if (
+      existingData.createdAt === undefined ||
+      existingData.createdAt === null ||
+      existingData.createdAt === ''
+    ) {
+      repair1A.createdAt = serverTimestamp();
+    }
+    if (Object.keys(repair1A).length > 0) {
+      repair1A.updatedAt = serverTimestamp();
+      await updateDoc(studentRef, repair1A).catch(() => {});
+    }
   }
   return uid;
 }
@@ -1653,6 +1721,14 @@ export async function redeemCodeForStudent(
     codeActive?: boolean;
     schemaHint?: string;
   } = {};
+
+  const isMissingOrEmpty = (v: unknown): boolean => v === undefined || v === null || v === '';
+  const isValidRuleId = (v: unknown, maxLen = 128): boolean =>
+    typeof v === 'string' && v.length > 0 && v.length <= maxLen && /^[a-zA-Z0-9_\-]+$/.test(v);
+  const isValidStringList = (v: unknown, maxItems: number): boolean =>
+    v === undefined ||
+    v === null ||
+    (Array.isArray(v) && v.length <= maxItems && (v.length === 0 || typeof v[0] === 'string'));
 
   const executeRedemption = async (): Promise<{
     pointsAdded: number;
@@ -1704,6 +1780,68 @@ export async function redeemCodeForStudent(
       diagMeta.approvalStatus = currentStudent.approvalStatus || 'none';
       diagMeta.role = currentStudent.role;
 
+      if (currentStudent.isBlocked) {
+        throw new Error('هذا الحساب محظور من الإدارة ولا يمكنه شحن الأكواد.');
+      }
+      if (currentStudent.approvalStatus === 'rejected') {
+        throw new Error('تم رفض تفعيل هذا الحساب من الإدارة، يرجى التواصل مع الدعم.');
+      }
+
+      const rawCodePoints = Number(codeData.points);
+      if (!Number.isFinite(rawCodePoints) || rawCodePoints <= 0) {
+        throw new Error('قيمة النقاط المسجلة لهذا الكود غير صالحة، يرجى مراجعة الإدارة.');
+      }
+      const rewardPoints = rawCodePoints;
+      const rawCurrentPoints = Number(currentStudent.points);
+      const currentPoints =
+        Number.isFinite(rawCurrentPoints) && rawCurrentPoints >= 0 ? rawCurrentPoints : 0;
+      const newBalance = currentPoints + rewardPoints;
+
+      const historyEntry: PointsHistoryEntry = stripUndefinedDeep({
+        id: `pt-${Date.now()}`,
+        type: 'redeem',
+        title: codeData.label ? `شحن كود (${codeData.label})` : `شحن كود: ${cleanCode}`,
+        delta: rewardPoints,
+        code: cleanCode,
+        date: new Date().toISOString().split('T')[0],
+      });
+      const existingHistory = Array.isArray(currentStudent.pointsHistory)
+        ? currentStudent.pointsHistory
+            .map((entry) => stripUndefinedDeep(entry))
+            .filter((entry) => isPlainObject(entry))
+        : [];
+      const nextHistory = [historyEntry, ...existingHistory].slice(0, 50);
+
+      const safeStudentName =
+        String(currentStudent.name || student.name || 'طالب').trim().slice(0, 200) || 'طالب';
+
+      const codeUpdate: Record<string, any> = {
+        usedCount: currentUsedCount + 1,
+        updatedAt: serverTimestamp(),
+      };
+      if (isMissingOrEmpty(codeData.createdAt)) {
+        codeUpdate.createdAt = serverTimestamp();
+      }
+
+      const studentUpdate: Record<string, any> = {
+        points: newBalance,
+        lastRedeemedCode: cleanCode,
+        pointsHistory: nextHistory,
+        updatedAt: serverTimestamp(),
+      };
+      if (currentStudent.uid !== uid) {
+        studentUpdate.uid = uid;
+      }
+      if (typeof currentStudent.phone !== 'string') {
+        studentUpdate.phone = String(student.phone || '').slice(0, 50);
+      }
+      if (typeof currentStudent.profileCompleted !== 'boolean') {
+        studentUpdate.profileCompleted = Boolean(student.profileCompleted);
+      }
+      if (isMissingOrEmpty(currentStudent.createdAt)) {
+        studentUpdate.createdAt = serverTimestamp();
+      }
+
       const allowedCodeKeys = new Set([
         'id',
         'code',
@@ -1750,49 +1888,173 @@ export async function redeemCodeForStudent(
         'createdAt',
         'updatedAt',
       ]);
-      const extraCodeKeys = Object.keys(codeData).filter((k) => !allowedCodeKeys.has(k));
-      const extraStuKeys = Object.keys(currentStudent).filter((k) => !allowedStudentKeys.has(k));
+      const nextCodeView: Record<string, any> = { ...codeData, ...codeUpdate };
+      const nextStudentView: Record<string, any> = { ...currentStudent, ...studentUpdate };
+      const extraCodeKeys = Object.keys(nextCodeView).filter((k) => !allowedCodeKeys.has(k));
+      const extraStuKeys = Object.keys(nextStudentView).filter((k) => !allowedStudentKeys.has(k));
       const notes: string[] = [];
       if (extraCodeKeys.length) notes.push(`cExtra=${extraCodeKeys.join(',')}`);
       if (extraStuKeys.length) notes.push(`sExtra=${extraStuKeys.join(',')}`);
-      if (!codeData.createdAtDate) notes.push('cNoDate');
-      if (currentStudent.id !== uid) notes.push('sIdMismatch');
+      if (!isValidRuleId(nextCodeView.id, 64)) notes.push(`cId=${String(nextCodeView.id)}`);
+      if (!isValidRuleId(nextCodeView.code, 64)) notes.push(`cCode=${String(nextCodeView.code)}`);
+      if (
+        typeof nextCodeView.points !== 'number' ||
+        nextCodeView.points <= 0 ||
+        nextCodeView.points > 100000
+      ) {
+        notes.push(`cPts=${String(nextCodeView.points)}`);
+      }
+      if (
+        typeof nextCodeView.maxUses !== 'number' ||
+        nextCodeView.maxUses <= 0 ||
+        nextCodeView.maxUses > 100000
+      ) {
+        notes.push(`cMax=${String(nextCodeView.maxUses)}`);
+      }
+      if (
+        typeof nextCodeView.usedCount !== 'number' ||
+        nextCodeView.usedCount < 0 ||
+        nextCodeView.usedCount > nextCodeView.maxUses
+      ) {
+        notes.push(`cUsed=${String(nextCodeView.usedCount)}/${String(nextCodeView.maxUses)}`);
+      }
+      if (
+        nextCodeView.label !== undefined &&
+        nextCodeView.label !== null &&
+        (typeof nextCodeView.label !== 'string' || nextCodeView.label.length > 150)
+      ) {
+        notes.push('cLbl');
+      }
+      if (
+        nextCodeView.createdBy !== undefined &&
+        nextCodeView.createdBy !== null &&
+        (typeof nextCodeView.createdBy !== 'string' || nextCodeView.createdBy.length > 150)
+      ) {
+        notes.push('cBy');
+      }
+      if (typeof nextCodeView.createdAtDate !== 'string' || nextCodeView.createdAtDate.length > 50) {
+        notes.push(`cDate=${typeof nextCodeView.createdAtDate}`);
+      }
+      if (nextStudentView.id !== uid || !isValidRuleId(nextStudentView.id, 128)) {
+        notes.push('sIdBad');
+      }
+      if (nextStudentView.uid !== uid) {
+        notes.push('sUidBad');
+      }
+      if (
+        typeof nextStudentView.name !== 'string' ||
+        nextStudentView.name.length === 0 ||
+        nextStudentView.name.length > 200
+      ) {
+        notes.push('sNameBad');
+      }
+      if (
+        nextStudentView.email !== undefined &&
+        nextStudentView.email !== null &&
+        (typeof nextStudentView.email !== 'string' || nextStudentView.email.length > 200)
+      ) {
+        notes.push('sEmailBad');
+      }
+      if (nextStudentView.role !== 'student' && nextStudentView.role !== 'teacher') {
+        notes.push(`sRole=${String(nextStudentView.role)}`);
+      }
+      if (
+        nextStudentView.grade !== undefined &&
+        nextStudentView.grade !== null &&
+        nextStudentView.grade !== '' &&
+        !isValidRuleId(nextStudentView.grade, 64)
+      ) {
+        notes.push(`sGrade=${String(nextStudentView.grade)}`);
+      }
+      if (typeof nextStudentView.phone !== 'string' || nextStudentView.phone.length > 50) {
+        notes.push('sPhoneBad');
+      }
+      if (
+        nextStudentView.parentPhone !== undefined &&
+        nextStudentView.parentPhone !== null &&
+        (typeof nextStudentView.parentPhone !== 'string' || nextStudentView.parentPhone.length > 50)
+      ) {
+        notes.push('sPPhoneBad');
+      }
+      if (
+        nextStudentView.governorate !== undefined &&
+        nextStudentView.governorate !== null &&
+        (typeof nextStudentView.governorate !== 'string' ||
+          nextStudentView.governorate.length > 150)
+      ) {
+        notes.push('sGovBad');
+      }
+      if (
+        nextStudentView.avatarUrl !== undefined &&
+        nextStudentView.avatarUrl !== null &&
+        (typeof nextStudentView.avatarUrl !== 'string' || nextStudentView.avatarUrl.length > 2000)
+      ) {
+        notes.push('sAvBad');
+      }
+      if (
+        nextStudentView.score !== undefined &&
+        nextStudentView.score !== null &&
+        typeof nextStudentView.score !== 'number'
+      ) {
+        notes.push('sScoreBad');
+      }
+      if (typeof nextStudentView.profileCompleted !== 'boolean') {
+        notes.push('sProfBad');
+      }
+      if (!isValidStringList(nextStudentView.watchedLectureIds, 500)) notes.push('sWatchBad');
+      if (!isValidStringList(nextStudentView.passedQuizIds, 500)) notes.push('sPassBad');
+      if (!isValidStringList(nextStudentView.unlockedLectureIds, 500)) notes.push('sUnlLecBad');
+      if (!isValidStringList(nextStudentView.unlockedAttachmentIds, 500)) notes.push('sUnlAttBad');
+      if (!isValidStringList(nextStudentView.claimedRewardIds, 500)) notes.push('sClaimBad');
+      if (!isValidStringList(nextStudentView.cancelledQuizIds, 200)) notes.push('sCancelBad');
+      if (
+        nextStudentView.quizScores !== undefined &&
+        nextStudentView.quizScores !== null &&
+        !isPlainObject(nextStudentView.quizScores)
+      ) {
+        notes.push('sQuizMapBad');
+      }
+      if (
+        nextStudentView.quizViolations !== undefined &&
+        nextStudentView.quizViolations !== null &&
+        !isPlainObject(nextStudentView.quizViolations)
+      ) {
+        notes.push('sViolMapBad');
+      }
+      if (
+        nextStudentView.joinedAt !== undefined &&
+        nextStudentView.joinedAt !== null &&
+        (typeof nextStudentView.joinedAt !== 'string' || nextStudentView.joinedAt.length > 50)
+      ) {
+        notes.push('sJoinBad');
+      }
+      if (
+        nextStudentView.lastSpendTargetType !== undefined &&
+        nextStudentView.lastSpendTargetType !== null &&
+        !['lecture', 'attachment', 'reward'].includes(String(nextStudentView.lastSpendTargetType))
+      ) {
+        notes.push('sSpendTypeBad');
+      }
+      if (
+        nextStudentView.lastSpendTargetId !== undefined &&
+        nextStudentView.lastSpendTargetId !== null &&
+        (typeof nextStudentView.lastSpendTargetId !== 'string' ||
+          nextStudentView.lastSpendTargetId.length > 128)
+      ) {
+        notes.push('sSpendIdBad');
+      }
+      const rawApproval = currentStudent.approvalStatus as unknown;
+      if (rawApproval === null) notes.push('sAppNull');
+      if (rawApproval === '') notes.push('sAppEmpty');
+      if (
+        rawApproval !== undefined &&
+        rawApproval !== null &&
+        rawApproval !== '' &&
+        !['pending', 'approved', 'rejected'].includes(String(rawApproval))
+      ) {
+        notes.push(`sApp=${String(rawApproval)}`);
+      }
       diagMeta.schemaHint = notes.join(';');
-
-      if (currentStudent.isBlocked) {
-        throw new Error('هذا الحساب محظور من الإدارة ولا يمكنه شحن الأكواد.');
-      }
-      if (currentStudent.approvalStatus === 'rejected') {
-        throw new Error('تم رفض تفعيل هذا الحساب من الإدارة، يرجى التواصل مع الدعم.');
-      }
-
-      const rawCodePoints = Number(codeData.points);
-      if (!Number.isFinite(rawCodePoints) || rawCodePoints <= 0) {
-        throw new Error('قيمة النقاط المسجلة لهذا الكود غير صالحة، يرجى مراجعة الإدارة.');
-      }
-      const rewardPoints = rawCodePoints;
-      const rawCurrentPoints = Number(currentStudent.points);
-      const currentPoints =
-        Number.isFinite(rawCurrentPoints) && rawCurrentPoints >= 0 ? rawCurrentPoints : 0;
-      const newBalance = currentPoints + rewardPoints;
-
-      const historyEntry: PointsHistoryEntry = stripUndefinedDeep({
-        id: `pt-${Date.now()}`,
-        type: 'redeem',
-        title: codeData.label ? `شحن كود (${codeData.label})` : `شحن كود: ${cleanCode}`,
-        delta: rewardPoints,
-        code: cleanCode,
-        date: new Date().toISOString().split('T')[0],
-      });
-      const existingHistory = Array.isArray(currentStudent.pointsHistory)
-        ? currentStudent.pointsHistory
-            .map((entry) => stripUndefinedDeep(entry))
-            .filter((entry) => isPlainObject(entry))
-        : [];
-      const nextHistory = [historyEntry, ...existingHistory].slice(0, 50);
-
-      const safeStudentName =
-        String(currentStudent.name || student.name || 'طالب').trim().slice(0, 200) || 'طالب';
 
       currentStep = 'txCommit';
       tx.set(redemptionRef, {
@@ -1803,33 +2065,7 @@ export async function redeemCodeForStudent(
         redeemedAt: serverTimestamp(),
       });
 
-      const codeUpdate: Record<string, any> = {
-        usedCount: currentUsedCount + 1,
-        updatedAt: serverTimestamp(),
-      };
-      if (!codeData.createdAt) {
-        codeUpdate.createdAt = serverTimestamp();
-      }
       tx.update(codeRef, codeUpdate);
-
-      const studentUpdate: Record<string, any> = {
-        points: newBalance,
-        lastRedeemedCode: cleanCode,
-        pointsHistory: nextHistory,
-        updatedAt: serverTimestamp(),
-      };
-      if (!currentStudent.uid) {
-        studentUpdate.uid = uid;
-      }
-      if (typeof currentStudent.phone !== 'string') {
-        studentUpdate.phone = String(student.phone || '').slice(0, 50);
-      }
-      if (typeof currentStudent.profileCompleted !== 'boolean') {
-        studentUpdate.profileCompleted = Boolean(student.profileCompleted);
-      }
-      if (!currentStudent.createdAt) {
-        studentUpdate.createdAt = serverTimestamp();
-      }
       tx.update(studentRef, studentUpdate);
 
       return {

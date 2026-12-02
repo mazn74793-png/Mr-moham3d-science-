@@ -112,7 +112,7 @@ export const AcademicYearsSection: React.FC<AcademicYearsSectionProps> = ({
   }, [isAutoPlaying, GRADES_DATA.length]);
 
   return (
-    <section id="academic-years" className="py-12 sm:py-20 bg-[#fafffb] dark:bg-slate-950 transition-colors w-full max-w-full overflow-hidden font-cairo">
+    <section id="academic-years" className="cv-auto py-12 sm:py-20 bg-[#fafffb] dark:bg-slate-950 transition-colors w-full max-w-full overflow-hidden font-cairo">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
 
         {/* Section Header */}

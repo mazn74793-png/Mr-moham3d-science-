@@ -1,4 +1,12 @@
-const CACHE_NAME = 'mm-chem-media-v2';
+const CACHE_NAME = 'mm-chem-media-v3';
+
+function isImmutableHashedAsset(url) {
+  return (
+    url.pathname.startsWith('/assets/') &&
+    !url.pathname.startsWith('/assets/aistudio/') &&
+    /\-[A-Za-z0-9_-]{6,}\.(js|css)$/.test(url.pathname)
+  );
+}
 
 // Static media & font origins/paths safe to serve Cache-First / Stale-While-Revalidate
 function isCacheableAsset(request) {
@@ -30,13 +38,23 @@ function isCacheableAsset(request) {
     return false;
   }
 
+  // Video streams bypass SW completely so native 206 byte-range seeking and full quality remain untouched
+  if (request.destination === 'video') {
+    return false;
+  }
+
+  // Vite hashed build assets in /assets/
+  if (url.pathname.startsWith('/assets/')) {
+    return true;
+  }
+
   // Uploaded media & local images
   if (url.pathname.startsWith('/uploads/') || url.pathname.startsWith('/images/')) {
     return true;
   }
 
-  // Cloudinary images & handouts
-  if (url.hostname.includes('res.cloudinary.com') && request.destination !== 'video') {
+  // Cloudinary images & handouts (non-video)
+  if (url.hostname.includes('res.cloudinary.com')) {
     return true;
   }
 
@@ -45,11 +63,6 @@ function isCacheableAsset(request) {
     url.hostname.includes('fonts.googleapis.com') ||
     url.hostname.includes('fonts.gstatic.com')
   ) {
-    return true;
-  }
-
-  // Vite hashed build assets in /assets/
-  if (url.pathname.startsWith('/assets/')) {
     return true;
   }
 
@@ -65,7 +78,13 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
-      cache.addAll(['/favicon.svg', '/logo.svg']).catch(() => {})
+      cache
+        .addAll([
+          '/favicon.svg',
+          '/logo.svg',
+          '/assets/aistudio/2023-removebg-preview_ecfeb13b.png',
+        ])
+        .catch(() => {})
     )
   );
 });
@@ -85,21 +104,47 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (!isCacheableAsset(request)) return;
 
-  // Cache-first with safe fallback
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return;
+  }
+
+  const isImmutable = isImmutableHashedAsset(url);
+
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
       const cached = await cache.match(request);
-      if (cached) {
-        return cached;
-      }
-      try {
+
+      const fetchAndStore = async () => {
         const response = await fetch(request);
-        if (response && response.status === 200 && response.type === 'basic') {
+        if (
+          response &&
+          ((response.status === 200 &&
+            (response.type === 'basic' || response.type === 'cors')) ||
+            response.type === 'opaque')
+        ) {
           cache.put(request, response.clone()).catch(() => {});
         }
         return response;
+      };
+
+      // Hashed Vite JS/CSS chunks are immutable: Cache-First forever
+      if (cached && isImmutable) {
+        return cached;
+      }
+
+      // Non-hashed static images/fonts: Stale-While-Revalidate for instant load + fresh updates
+      if (cached) {
+        event.waitUntil(fetchAndStore().catch(() => {}));
+        return cached;
+      }
+
+      try {
+        return await fetchAndStore();
       } catch {
-        return cached || new Response('', { status: 504, statusText: 'Gateway Timeout' });
+        return new Response('', { status: 504, statusText: 'Gateway Timeout' });
       }
     })
   );

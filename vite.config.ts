@@ -8,7 +8,39 @@ export default defineConfig(() => {
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
+      },
+    },
+    build: {
+      cssCodeSplit: true,
+      chunkSizeWarningLimit: 700,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                priority: 40,
+                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+              },
+              {
+                name: 'vendor-firebase-auth',
+                priority: 30,
+                test: /node_modules[\\/](@?firebase)[\\/]auth/,
+              },
+              {
+                name: 'vendor-firebase-firestore',
+                priority: 30,
+                test: /node_modules[\\/](@?firebase)[\\/]firestore/,
+              },
+              {
+                name: 'vendor-icons',
+                priority: 25,
+                test: /node_modules[\\/]lucide-react[\\/]/,
+              },
+            ],
+          },
+        },
       },
     },
     server: {

@@ -11,7 +11,7 @@ export const FeaturesSection: React.FC<FeaturesSectionProps> = ({ siteConfig }) 
   const { lang, t } = useLanguage();
 
   return (
-    <section id="features" className="py-12 sm:py-20 bg-white dark:bg-slate-900 transition-colors w-full max-w-full overflow-hidden font-cairo">
+    <section id="features" className="cv-auto py-12 sm:py-20 bg-white dark:bg-slate-900 transition-colors w-full max-w-full overflow-hidden font-cairo">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
         
         {/* Section Header */}

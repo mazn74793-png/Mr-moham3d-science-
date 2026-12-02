@@ -300,3 +300,19 @@ body.exam-active-lock {
   scrollbar-width: none;
 }
 
+/* Skip off-screen layout & paint work on initial mobile/desktop render */
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 560px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow,
+  .animate-float-reverse,
+  .animate-glow-pulse,
+  .animate-tilt-left,
+  .animate-tilt-right,
+  .animate-orbit {
+    animation: none !important;
+  }
+}

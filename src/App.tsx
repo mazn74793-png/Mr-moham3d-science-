@@ -29,9 +29,7 @@ import {
   getGradeDisplayName,
   getResolvedFeatureFlags,
 } from './types/siteConfig';
-import { LinkPasswordSetup } from './components/LinkPasswordSetup';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { DashboardLayoutSkeleton } from './components/teacher/DashboardSkeleton';
 import {
   auth,
   db,
@@ -70,19 +68,23 @@ import {
   setLastCloudWriteError,
 } from './firebase';
 
-// Lazy-load heavy views and modals for ultra-fast initial landing page load
-const StudentPortal = lazy(() =>
-  import('./components/StudentPortal').then((m) => ({ default: m.StudentPortal }))
-);
-const TeacherDashboard = lazy(() =>
-  import('./components/TeacherDashboard').then((m) => ({ default: m.TeacherDashboard }))
-);
-const AuthModals = lazy(() =>
-  import('./components/AuthModals').then((m) => ({ default: m.AuthModals }))
-);
-const StudentOnboardingModal = lazy(() =>
-  import('./components/StudentOnboardingModal').then((m) => ({ default: m.StudentOnboardingModal }))
-);
+// Lazy-load secondary views, modals, and dashboard chunks for ultra-fast initial landing page load
+const loadStudentPortal = () =>
+  import('./components/StudentPortal').then((m) => ({ default: m.StudentPortal }));
+const loadTeacherDashboard = () =>
+  import('./components/TeacherDashboard').then((m) => ({ default: m.TeacherDashboard }));
+const loadAuthModals = () =>
+  import('./components/AuthModals').then((m) => ({ default: m.AuthModals }));
+const loadStudentOnboardingModal = () =>
+  import('./components/StudentOnboardingModal').then((m) => ({ default: m.StudentOnboardingModal }));
+const loadLinkPasswordSetup = () =>
+  import('./components/LinkPasswordSetup').then((m) => ({ default: m.LinkPasswordSetup }));
+
+const StudentPortal = lazy(loadStudentPortal);
+const TeacherDashboard = lazy(loadTeacherDashboard);
+const AuthModals = lazy(loadAuthModals);
+const StudentOnboardingModal = lazy(loadStudentOnboardingModal);
+const LinkPasswordSetup = lazy(loadLinkPasswordSetup);
 
 function sanitizeProfileImageUrl(url?: string): string {
   if (!url || !url.trim()) return DEFAULT_TEACHER_PORTRAIT;
@@ -593,31 +595,40 @@ export default function App() {
     let redirectCheckDone = !pendingRedirectAtBoot;
 
     if (!pendingRedirectAtBoot) {
-      const hasSavedLogin = Boolean(
-        localStorage.getItem('mm_user') || localStorage.getItem('mm_last_view')
-      );
-      if (hasSavedLogin && typeof auth.authStateReady === 'function') {
-        Promise.race([
-          auth.authStateReady().catch(() => {}),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 1200)),
-        ]).then(() => {
-          if (mounted) setAuthReady(true);
-        });
-      } else {
+      // Optimistically hydrated students or landing visitors don't block UI waiting on authStateReady
+      if (currentUserRef.current) {
         setAuthReady(true);
+      } else {
+        const hasSavedView = Boolean(
+          localStorage.getItem('mm_user') || localStorage.getItem('mm_last_view')
+        );
+        if (hasSavedView && typeof auth.authStateReady === 'function') {
+          Promise.race([
+            auth.authStateReady().catch(() => {}),
+            new Promise<void>((resolve) => window.setTimeout(resolve, 900)),
+          ]).then(() => {
+            if (mounted) setAuthReady(true);
+          });
+        } else {
+          setAuthReady(true);
+        }
       }
     }
 
     const handleRedirectCheck = async () => {
       const pendingBefore = hasPendingRedirectFlag();
+      // Skip expensive getRedirectResult when not returning from an OAuth redirect
+      if (!pendingBefore) {
+        redirectCheckDone = true;
+        if (mounted) setResolvingAuth(false);
+        return;
+      }
       try {
         const redirectPromise = getRedirectResult(auth);
-        const res = pendingBefore
-          ? await Promise.race([
-              redirectPromise,
-              new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
-            ])
-          : await redirectPromise;
+        const res = await Promise.race([
+          redirectPromise,
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
+        ]);
         if (!mounted) return;
         if (res?.user) {
           clearRedirectFlags();
@@ -626,7 +637,7 @@ export default function App() {
             langRef.current === 'en' ? 'Signed in with Google successfully!' : 'تم تسجيل الدخول بحساب Google بنجاح!'
           );
           await hydrateFirebaseUser(res.user, { fromRedirect: true });
-        } else if (pendingBefore) {
+        } else {
           if (typeof auth.authStateReady === 'function') {
             await Promise.race([
               auth.authStateReady().catch(() => {}),
@@ -659,7 +670,7 @@ export default function App() {
               ? 'Could not reach sign-in servers. Check your connection and retry.'
               : 'تعذر الاتصال بخدمة تسجيل الدخول، تأكد من الاتصال ثم أعد المحاولة.'
           );
-        } else if (pendingBefore && code) {
+        } else if (code) {
           showNotice(
             'error',
             langRef.current === 'en'
@@ -1103,20 +1114,89 @@ export default function App() {
     };
   }, [firebaseUser, isEmailAdmin, currentUser?.role, showNotice]);
 
-  // Persist non-sensitive public cache with debounced writes so rapid updates never block the main thread
+  // Quietly prefetch next route chunks during browser idle time so navigation feels instant
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    if (typeof window === 'undefined') return;
+    const conn = (navigator as any)?.connection;
+    if (conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g') {
+      return;
+    }
+    const prefetchChunks = () => {
+      if (currentView === 'landing') {
+        loadAuthModals().catch(() => {});
+        if (currentUserRef.current) {
+          loadStudentPortal().catch(() => {});
+        }
+      } else if (currentView === 'auth') {
+        loadStudentPortal().catch(() => {});
+      }
+    };
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(prefetchChunks, { timeout: 2500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(prefetchChunks, 1400);
+    return () => window.clearTimeout(timer);
+  }, [currentView]);
+
+  // Persist non-sensitive public cache cleanly per changed slice during idle time
+  const lastPersistedCacheRef = useRef<{
+    siteConfig?: SiteConfig;
+    lectures?: Lecture[];
+    attachments?: AttachmentFile[];
+    quizzes?: Quiz[];
+    rewards?: PointReward[];
+    notifications?: PlatformNotification[];
+  }>({});
+
+  useEffect(() => {
+    const writeCache = () => {
       try {
-        const publicSiteCache: Partial<SiteConfig> = { ...siteConfig };
-        delete publicSiteCache.adminEmails;
-        localStorage.setItem('mm_site_config', JSON.stringify(publicSiteCache));
-        localStorage.setItem('mm_lectures', JSON.stringify(lectures));
-        localStorage.setItem('mm_attachments', JSON.stringify(attachments));
-        localStorage.setItem('mm_quizzes', JSON.stringify(quizzes));
-        localStorage.setItem('mm_rewards', JSON.stringify(rewards));
-        localStorage.setItem('mm_notifications', JSON.stringify(notifications));
+        const last = lastPersistedCacheRef.current;
+        if (last.siteConfig !== siteConfig) {
+          const publicSiteCache: Partial<SiteConfig> = { ...siteConfig };
+          delete publicSiteCache.adminEmails;
+          localStorage.setItem('mm_site_config', JSON.stringify(publicSiteCache));
+          last.siteConfig = siteConfig;
+        }
+        if (last.lectures !== lectures) {
+          localStorage.setItem('mm_lectures', JSON.stringify(lectures));
+          last.lectures = lectures;
+        }
+        if (last.attachments !== attachments) {
+          localStorage.setItem('mm_attachments', JSON.stringify(attachments));
+          last.attachments = attachments;
+        }
+        if (last.quizzes !== quizzes) {
+          localStorage.setItem('mm_quizzes', JSON.stringify(quizzes));
+          last.quizzes = quizzes;
+        }
+        if (last.rewards !== rewards) {
+          localStorage.setItem('mm_rewards', JSON.stringify(rewards));
+          last.rewards = rewards;
+        }
+        if (last.notifications !== notifications) {
+          localStorage.setItem('mm_notifications', JSON.stringify(notifications));
+          last.notifications = notifications;
+        }
       } catch {}
-    }, 400);
+    };
+
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const timer = window.setTimeout(() => {
+      if (typeof w.requestIdleCallback === 'function') {
+        w.requestIdleCallback(writeCache, { timeout: 1500 });
+      } else {
+        writeCache();
+      }
+    }, 450);
     return () => window.clearTimeout(timer);
   }, [siteConfig, lectures, attachments, quizzes, rewards, notifications]);
 
@@ -2294,21 +2374,25 @@ export default function App() {
         )}
 
         {shouldPromptPasswordLink && firebaseUser && (
-          <LinkPasswordSetup
-            firebaseUser={firebaseUser}
-            variant="page"
-            onLinkedSuccess={(updatedFbUser) => {
-              setFirebaseUser(updatedFbUser);
-              dismissPasswordLinkPrompt(updatedFbUser.uid);
-              showNotice(
-                'success',
-                lang === 'en'
-                  ? 'Password saved! You can now sign in manually with Email & Password anytime.'
-                  : 'تم حفظ كلمة المرور! يمكنك الآن الدخول يدوياً بالبريد وكلمة المرور من أي جهاز.'
-              );
-            }}
-            onSkip={() => dismissPasswordLinkPrompt(firebaseUser.uid)}
-          />
+          <ErrorBoundary onResetHome={() => handleNavigate('landing')}>
+            <Suspense fallback={<ViewLoadingFallback />}>
+              <LinkPasswordSetup
+                firebaseUser={firebaseUser}
+                variant="page"
+                onLinkedSuccess={(updatedFbUser) => {
+                  setFirebaseUser(updatedFbUser);
+                  dismissPasswordLinkPrompt(updatedFbUser.uid);
+                  showNotice(
+                    'success',
+                    lang === 'en'
+                      ? 'Password saved! You can now sign in manually with Email & Password anytime.'
+                      : 'تم حفظ كلمة المرور! يمكنك الآن الدخول يدوياً بالبريد وكلمة المرور من أي جهاز.'
+                  );
+                }}
+                onSkip={() => dismissPasswordLinkPrompt(firebaseUser.uid)}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {!shouldPromptPasswordLink &&
@@ -2539,7 +2623,7 @@ export default function App() {
 
         {!shouldPromptPasswordLink && currentView === 'teacher' && isUserAdmin(currentUser) && (
           <ErrorBoundary onResetHome={() => handleNavigate('landing')}>
-            <Suspense fallback={<DashboardLayoutSkeleton />}>
+            <Suspense fallback={<ViewLoadingFallback />}>
               <TeacherDashboard
                 initialTab={teacherInitialTab}
                 lectures={lectures}

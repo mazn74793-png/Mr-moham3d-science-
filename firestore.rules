@@ -31,11 +31,14 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true;
     }
 
     function isPrimaryAdmin() {
       return isVerifiedUser() &&
+        'email' in request.auth.token &&
         request.auth.token.email is string &&
         request.auth.token.email.lower() == 'mizoo2y2@gmail.com';
     }
@@ -43,8 +46,10 @@ service cloud.firestore {
     function isAdmin() {
       return isPrimaryAdmin() || (
         isVerifiedUser() &&
+        'email' in request.auth.token &&
         request.auth.token.email is string &&
         exists(/databases/$(database)/documents/adminConfig/settings) &&
+        'adminEmails' in get(/databases/$(database)/documents/adminConfig/settings).data &&
         request.auth.token.email.lower() in get(/databases/$(database)/documents/adminConfig/settings).data.adminEmails
       );
     }
@@ -74,13 +79,15 @@ service cloud.firestore {
 
     function isStudentEligibleForActiveAccess() {
       return !('approvalStatus' in existing()) ||
+        existing().approvalStatus == null ||
+        existing().approvalStatus == '' ||
         existing().approvalStatus == 'approved' ||
         (existing().approvalStatus == 'pending' && isAutoApproveEnabled());
     }
 
     function isValidCreatedAtOnUpdate() {
-      return ('createdAt' in existing() && existing().createdAt != null && incoming().createdAt == existing().createdAt) ||
-        ((!('createdAt' in existing()) || existing().createdAt == null) && incoming().createdAt == request.time);
+      return ('createdAt' in existing() && existing().createdAt != null && existing().createdAt != '' && incoming().createdAt == existing().createdAt) ||
+        ((!('createdAt' in existing()) || existing().createdAt == null || existing().createdAt == '') && incoming().createdAt == request.time);
     }
 
     // ==========================================
@@ -268,22 +275,22 @@ service cloud.firestore {
         (!('avatarUrl' in data) || data.avatarUrl == null || (data.avatarUrl is string && data.avatarUrl.size() <= 2000)) &&
         (!('score' in data) || data.score == null || data.score is number) &&
         data.profileCompleted is bool &&
-        (!('watchedLectureIds' in data) || (data.watchedLectureIds is list && data.watchedLectureIds.size() <= 500 && (data.watchedLectureIds.size() == 0 || data.watchedLectureIds[0] is string))) &&
-        (!('passedQuizIds' in data) || (data.passedQuizIds is list && data.passedQuizIds.size() <= 500 && (data.passedQuizIds.size() == 0 || data.passedQuizIds[0] is string))) &&
+        (!('watchedLectureIds' in data) || data.watchedLectureIds == null || (data.watchedLectureIds is list && data.watchedLectureIds.size() <= 500 && (data.watchedLectureIds.size() == 0 || data.watchedLectureIds[0] is string))) &&
+        (!('passedQuizIds' in data) || data.passedQuizIds == null || (data.passedQuizIds is list && data.passedQuizIds.size() <= 500 && (data.passedQuizIds.size() == 0 || data.passedQuizIds[0] is string))) &&
         (!('quizScores' in data) || data.quizScores == null || data.quizScores is map) &&
         (!('joinedAt' in data) || data.joinedAt == null || (data.joinedAt is string && data.joinedAt.size() <= 50)) &&
         (!('points' in data) || data.points == null || (data.points is number && data.points >= 0 && data.points <= 10000000)) &&
-        (!('unlockedLectureIds' in data) || (data.unlockedLectureIds is list && data.unlockedLectureIds.size() <= 500 && (data.unlockedLectureIds.size() == 0 || data.unlockedLectureIds[0] is string))) &&
-        (!('unlockedAttachmentIds' in data) || (data.unlockedAttachmentIds is list && data.unlockedAttachmentIds.size() <= 500 && (data.unlockedAttachmentIds.size() == 0 || data.unlockedAttachmentIds[0] is string))) &&
-        (!('claimedRewardIds' in data) || (data.claimedRewardIds is list && data.claimedRewardIds.size() <= 500 && (data.claimedRewardIds.size() == 0 || data.claimedRewardIds[0] is string))) &&
-        (!('pointsHistory' in data) || (data.pointsHistory is list && data.pointsHistory.size() <= 50 && (data.pointsHistory.size() == 0 || data.pointsHistory[0] is map))) &&
+        (!('unlockedLectureIds' in data) || data.unlockedLectureIds == null || (data.unlockedLectureIds is list && data.unlockedLectureIds.size() <= 500 && (data.unlockedLectureIds.size() == 0 || data.unlockedLectureIds[0] is string))) &&
+        (!('unlockedAttachmentIds' in data) || data.unlockedAttachmentIds == null || (data.unlockedAttachmentIds is list && data.unlockedAttachmentIds.size() <= 500 && (data.unlockedAttachmentIds.size() == 0 || data.unlockedAttachmentIds[0] is string))) &&
+        (!('claimedRewardIds' in data) || data.claimedRewardIds == null || (data.claimedRewardIds is list && data.claimedRewardIds.size() <= 500 && (data.claimedRewardIds.size() == 0 || data.claimedRewardIds[0] is string))) &&
+        (!('pointsHistory' in data) || data.pointsHistory == null || (data.pointsHistory is list && data.pointsHistory.size() <= 50 && (data.pointsHistory.size() == 0 || data.pointsHistory[0] is map))) &&
         (!('lastRedeemedCode' in data) || data.lastRedeemedCode == null || (data.lastRedeemedCode is string && data.lastRedeemedCode.size() <= 128)) &&
         (!('lastSpendTargetType' in data) || data.lastSpendTargetType == null || data.lastSpendTargetType in ['lecture', 'attachment', 'reward']) &&
         (!('lastSpendTargetId' in data) || data.lastSpendTargetId == null || (data.lastSpendTargetId is string && data.lastSpendTargetId.size() <= 128)) &&
         (!('isBlocked' in data) || data.isBlocked == null || data.isBlocked is bool) &&
         (!('blockReason' in data) || data.blockReason == null || (data.blockReason is string && data.blockReason.size() <= 500)) &&
-        (!('approvalStatus' in data) || data.approvalStatus == null || data.approvalStatus in ['pending', 'approved', 'rejected']) &&
-        (!('cancelledQuizIds' in data) || (data.cancelledQuizIds is list && data.cancelledQuizIds.size() <= 200 && (data.cancelledQuizIds.size() == 0 || data.cancelledQuizIds[0] is string))) &&
+        (!('approvalStatus' in data) || data.approvalStatus == null || data.approvalStatus == '' || data.approvalStatus in ['pending', 'approved', 'rejected']) &&
+        (!('cancelledQuizIds' in data) || data.cancelledQuizIds == null || (data.cancelledQuizIds is list && data.cancelledQuizIds.size() <= 200 && (data.cancelledQuizIds.size() == 0 || data.cancelledQuizIds[0] is string))) &&
         (!('quizViolations' in data) || data.quizViolations == null || data.quizViolations is map);
     }
 
@@ -311,22 +318,33 @@ service cloud.firestore {
     }
 
     function isValidRedemptionAgainstCode(incomingData, codeDoc) {
-      return codeDoc.active == true &&
+      return 'active' in codeDoc &&
+        codeDoc.active == true &&
+        'usedCount' in codeDoc &&
         codeDoc.usedCount is number &&
+        'maxUses' in codeDoc &&
         codeDoc.maxUses is number &&
         codeDoc.usedCount < codeDoc.maxUses &&
+        'points' in codeDoc &&
         codeDoc.points is number &&
+        'points' in incomingData &&
         incomingData.points == codeDoc.points;
     }
 
     function isValidStudentCodeCredit(incomingData, existingData, codeDoc, afterCodeDoc) {
-      return codeDoc.active == true &&
+      return 'active' in codeDoc &&
+        codeDoc.active == true &&
+        'usedCount' in codeDoc &&
         codeDoc.usedCount is number &&
+        'maxUses' in codeDoc &&
         codeDoc.maxUses is number &&
         codeDoc.usedCount < codeDoc.maxUses &&
+        'usedCount' in afterCodeDoc &&
         afterCodeDoc.usedCount == codeDoc.usedCount + 1 &&
+        'points' in codeDoc &&
         codeDoc.points is number &&
         codeDoc.points > 0 &&
+        'points' in incomingData &&
         (
           ((!('points' in existingData) || existingData.points == null) && incomingData.points == codeDoc.points) ||
           ('points' in existingData && existingData.points is number && incomingData.points == existingData.points + codeDoc.points)
@@ -334,9 +352,11 @@ service cloud.firestore {
     }
 
     function isValidStudentSpend(incomingData, existingData, itemData, requireActive) {
-      return (!requireActive || itemData.active == true) &&
+      return (!requireActive || ('active' in itemData && itemData.active == true)) &&
+        'pointsCost' in itemData &&
         itemData.pointsCost is number &&
         itemData.pointsCost > 0 &&
+        'points' in incomingData &&
         incomingData.points == existingData.points - itemData.pointsCost;
     }
 
@@ -487,7 +507,7 @@ service cloud.firestore {
       // Subcollection tracking unique student redemptions atomically
       match /redemptions/{studentUid} {
         allow get: if isSignedIn() && isValidId(codeId) && isValidId(studentUid) && (request.auth.uid == studentUid || isAdmin());
-        allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+        allow list: if isAdmin() || (isSignedIn() && 'uid' in resource.data && resource.data.uid == request.auth.uid);
         allow create: if isSignedIn() &&
           isValidId(codeId) &&
           isValidId(studentUid) &&
@@ -506,7 +526,7 @@ service cloud.firestore {
     // Private Student Profiles (Strict PII Isolation + Zero-Trust Points Accounting)
     match /students/{studentId} {
       allow get: if isValidId(studentId) && (isAdmin() || (isSignedIn() && request.auth.uid == studentId));
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && 'uid' in resource.data && resource.data.uid == request.auth.uid);
       allow create: if isSignedIn() && isValidId(studentId) && isValidStudent(incoming()) && (
         isAdmin() ||
         (
@@ -527,8 +547,7 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(studentId) && isValidStudent(incoming()) && (
         (
           request.auth.uid == studentId &&
-          incoming().id == existing().id &&
-          (!('uid' in existing()) || existing().uid == null || incoming().uid == existing().uid) &&
+          incoming().id == studentId &&
           incoming().uid == request.auth.uid &&
           incoming().role == existing().role &&
           (!('isBlocked' in existing()) || existing().isBlocked != true) &&
@@ -536,17 +555,18 @@ service cloud.firestore {
             // Action 1A: Onboarding / Basic Contact Profile Update (permitted even while awaiting approval)
             incoming().diff(existing()).affectedKeys().hasOnly([
               'uid', 'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
-              'avatarUrl', 'profileCompleted', 'updatedAt'
+              'avatarUrl', 'profileCompleted', 'joinedAt', 'createdAt', 'updatedAt'
             ]) ||
             // Action 1A-Auto: Onboarding / Auto-Approval when admin disabled student approval gate
             (
-              (!('approvalStatus' in existing()) || existing().approvalStatus != 'rejected') &&
-              incoming().approvalStatus == 'approved' &&
-              isAutoApproveEnabled() &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'uid', 'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
-                'avatarUrl', 'profileCompleted', 'approvalStatus', 'updatedAt'
-              ])
+                'avatarUrl', 'profileCompleted', 'approvalStatus', 'joinedAt', 'createdAt', 'updatedAt'
+              ]) &&
+              (!('approvalStatus' in existing()) || existing().approvalStatus != 'rejected') &&
+              'approvalStatus' in incoming() &&
+              incoming().approvalStatus == 'approved' &&
+              isAutoApproveEnabled()
             ) ||
             // Approved or auto-approved non-rejected student operations
             (
@@ -557,13 +577,14 @@ service cloud.firestore {
                   'uid', 'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
                   'avatarUrl', 'score', 'profileCompleted', 'watchedLectureIds',
                   'passedQuizIds', 'quizScores', 'cancelledQuizIds', 'quizViolations',
-                  'createdAt', 'updatedAt'
+                  'joinedAt', 'createdAt', 'updatedAt'
                 ]) ||
                 // Action 2: Redeem Code Atomic Credit
                 (
                   incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'phone', 'profileCompleted', 'points', 'lastRedeemedCode', 'pointsHistory', 'createdAt', 'updatedAt']) &&
-                  (!('phone' in existing()) || existing().phone == null || incoming().phone == existing().phone) &&
-                  (!('profileCompleted' in existing()) || existing().profileCompleted == null || incoming().profileCompleted == existing().profileCompleted) &&
+                  (!('phone' in existing()) || existing().phone == null || !(existing().phone is string) || incoming().phone == existing().phone) &&
+                  (!('profileCompleted' in existing()) || existing().profileCompleted == null || !(existing().profileCompleted is bool) || incoming().profileCompleted == existing().profileCompleted) &&
+                  'lastRedeemedCode' in incoming() &&
                   incoming().lastRedeemedCode is string &&
                   isValidId(incoming().lastRedeemedCode) &&
                   !exists(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)/redemptions/$(request.auth.uid)) &&
@@ -584,8 +605,10 @@ service cloud.firestore {
                   'points' in existing() &&
                   existing().points is number &&
                   incoming().points >= 0 &&
+                  'lastSpendTargetId' in incoming() &&
                   incoming().lastSpendTargetId is string &&
                   isValidId(incoming().lastSpendTargetId) &&
+                  'lastSpendTargetType' in incoming() &&
                   (
                     (
                       incoming().lastSpendTargetType == 'lecture' &&

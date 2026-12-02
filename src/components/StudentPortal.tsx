@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -51,21 +51,41 @@ import {
   getGradeDisplayName,
   getResolvedFeatureFlags,
 } from '../types/siteConfig';
-import { SecureVideoPlayer } from './SecureVideoPlayer';
 import { useLanguage } from '../context/LanguageContext';
 import { detectMediaKind } from './MediaPreview';
-import { QuizRunner } from './student/QuizRunner';
-import { HandoutsTab } from './student/HandoutsTab';
-import { PointsWalletTab } from './student/PointsWalletTab';
-import { StudentNotificationsTab } from './student/NotificationsTab';
 import {
-  StudentProfileModal,
   StudentCustomProfile,
   loadStudentCustomProfile,
   renderStudentAvatarIcon,
   STUDENT_CARD_THEMES,
-} from './student/StudentProfileModal';
+} from './student/studentProfileUtils';
 import { prefetchVideoStream } from '../utils/mediaOptimizer';
+
+const loadSecureVideoPlayer = () =>
+  import('./SecureVideoPlayer').then((m) => ({ default: m.SecureVideoPlayer }));
+const loadQuizRunner = () =>
+  import('./student/QuizRunner').then((m) => ({ default: m.QuizRunner }));
+const loadHandoutsTab = () =>
+  import('./student/HandoutsTab').then((m) => ({ default: m.HandoutsTab }));
+const loadPointsWalletTab = () =>
+  import('./student/PointsWalletTab').then((m) => ({ default: m.PointsWalletTab }));
+const loadStudentNotificationsTab = () =>
+  import('./student/NotificationsTab').then((m) => ({ default: m.StudentNotificationsTab }));
+const loadStudentProfileModal = () =>
+  import('./student/StudentProfileModal').then((m) => ({ default: m.StudentProfileModal }));
+
+const SecureVideoPlayer = lazy(loadSecureVideoPlayer);
+const QuizRunner = lazy(loadQuizRunner);
+const HandoutsTab = lazy(loadHandoutsTab);
+const PointsWalletTab = lazy(loadPointsWalletTab);
+const StudentNotificationsTab = lazy(loadStudentNotificationsTab);
+const StudentProfileModal = lazy(loadStudentProfileModal);
+
+const StudentTabFallback: React.FC<{ heightClass?: string }> = ({ heightClass = 'min-h-[260px]' }) => (
+  <div className={`${heightClass} w-full rounded-2xl bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 flex items-center justify-center p-6`}>
+    <div className="w-8 h-8 border-3 border-teal-500/30 border-t-teal-600 rounded-full animate-spin" />
+  </div>
+);
 import {
   resolveUnitsForGrade,
   getLecturesInUnit,
@@ -195,6 +215,31 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   useEffect(() => {
     setCustomProfile(loadStudentCustomProfile(currentUser?.id));
   }, [currentUser?.id]);
+
+  // Quietly warm sub-tab chunks during browser idle time so tab switches feel instant
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const conn = (navigator as any)?.connection;
+    if (conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g') {
+      return;
+    }
+    const prefetch = () => {
+      loadSecureVideoPlayer().catch(() => {});
+      loadHandoutsTab().catch(() => {});
+      loadQuizRunner().catch(() => {});
+      loadPointsWalletTab().catch(() => {});
+    };
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(prefetch, { timeout: 2500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(prefetch, 1200);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [bookmarkedLectureIds, setBookmarkedLectureIds] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem(`mm_study_${studentStorageKey}_bookmarks`);
@@ -1265,24 +1310,26 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     {activeLecture ? (
                       isLectureUnlocked(activeLecture) ? (
                         <div className="space-y-4">
-                          <SecureVideoPlayer
-                            lecture={activeLecture}
-                            currentUser={currentUser}
-                            isWatched={Boolean(
-                              currentUser?.watchedLectureIds?.includes(activeLecture.id)
-                            )}
-                            onMarkWatched={handleMarkWatched}
-                            onRegisterTimeGetter={registerVideoTimeGetter}
-                            onTakeQuiz={
-                              featureFlags.enableQuizzes
-                                ? (quizId) => {
-                                    const targetQuiz =
-                                      quizzes.find((q) => q.id === quizId) || filteredQuizzes[0];
-                                    if (targetQuiz) handleStartQuiz(targetQuiz);
-                                  }
-                                : undefined
-                            }
-                          />
+                          <Suspense fallback={<StudentTabFallback heightClass="aspect-video" />}>
+                            <SecureVideoPlayer
+                              lecture={activeLecture}
+                              currentUser={currentUser}
+                              isWatched={Boolean(
+                                currentUser?.watchedLectureIds?.includes(activeLecture.id)
+                              )}
+                              onMarkWatched={handleMarkWatched}
+                              onRegisterTimeGetter={registerVideoTimeGetter}
+                              onTakeQuiz={
+                                featureFlags.enableQuizzes
+                                  ? (quizId) => {
+                                      const targetQuiz =
+                                        quizzes.find((q) => q.id === quizId) || filteredQuizzes[0];
+                                      if (targetQuiz) handleStartQuiz(targetQuiz);
+                                    }
+                                  : undefined
+                              }
+                            />
+                          </Suspense>
 
                           <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-6 border border-slate-200 dark:border-slate-800 space-y-4">
                             <div className="flex items-start justify-between gap-3">
@@ -2160,120 +2207,130 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
             {/* 2. QUIZZES TAB & ACTIVE EXAM ENGINE */}
             {(activeTab === 'quizzes' || activeQuiz) && featureFlags.enableQuizzes && (
-              <QuizRunner
-                lang={lang}
-                currentUser={currentUser}
-                siteConfig={siteConfig}
-                filteredQuizzes={filteredQuizzes}
-                activeQuiz={activeQuiz}
-                currentQuestionIndex={currentQuestionIndex}
-                selectedAnswers={selectedAnswers}
-                quizSubmitted={quizSubmitted}
-                showQuizCelebration={showQuizCelebration}
-                onStartQuiz={handleStartQuiz}
-                onExitQuiz={() => setActiveQuiz(null)}
-                onGoToLectures={() => {
-                  setActiveQuiz(null);
-                  setActiveTab('lectures');
-                }}
-                onQuestionIndexChange={setCurrentQuestionIndex}
-                onSelectAnswer={handleSelectAnswer}
-                onSubmitQuiz={handleSubmitQuiz}
-                calculateScore={calculateScore}
-                onReportExamAlert={onReportExamAlert}
-                onCheatCancelQuiz={handleCheatCancelQuiz}
-              />
+              <Suspense fallback={<StudentTabFallback />}>
+                <QuizRunner
+                  lang={lang}
+                  currentUser={currentUser}
+                  siteConfig={siteConfig}
+                  filteredQuizzes={filteredQuizzes}
+                  activeQuiz={activeQuiz}
+                  currentQuestionIndex={currentQuestionIndex}
+                  selectedAnswers={selectedAnswers}
+                  quizSubmitted={quizSubmitted}
+                  showQuizCelebration={showQuizCelebration}
+                  onStartQuiz={handleStartQuiz}
+                  onExitQuiz={() => setActiveQuiz(null)}
+                  onGoToLectures={() => {
+                    setActiveQuiz(null);
+                    setActiveTab('lectures');
+                  }}
+                  onQuestionIndexChange={setCurrentQuestionIndex}
+                  onSelectAnswer={handleSelectAnswer}
+                  onSubmitQuiz={handleSubmitQuiz}
+                  calculateScore={calculateScore}
+                  onReportExamAlert={onReportExamAlert}
+                  onCheatCancelQuiz={handleCheatCancelQuiz}
+                />
+              </Suspense>
             )}
 
             {/* 3. FILES & ATTACHMENTS TAB */}
             {activeTab === 'files' && !activeQuiz && featureFlags.enableHandouts && (
-              <HandoutsTab
-                lang={lang}
-                gradeTitle={getGradeTitle(selectedGrade)}
-                filteredAttachments={filteredAttachments}
-                currentUser={currentUser}
-                onUnlockAttachment={onUnlockAttachment}
-              />
+              <Suspense fallback={<StudentTabFallback />}>
+                <HandoutsTab
+                  lang={lang}
+                  gradeTitle={getGradeTitle(selectedGrade)}
+                  filteredAttachments={filteredAttachments}
+                  currentUser={currentUser}
+                  onUnlockAttachment={onUnlockAttachment}
+                />
+              </Suspense>
             )}
 
             {/* 4. POINTS WALLET & REDEEM CODES TAB */}
             {activeTab === 'points' && !activeQuiz && featureFlags.enablePointsSystem && (
-              <PointsWalletTab
-                lang={lang}
-                currentUser={currentUser}
-                gradeTitle={getGradeTitle(selectedGrade)}
-                selectedGrade={selectedGrade}
-                filteredLectures={filteredLectures}
-                filteredAttachments={filteredAttachments}
-                rewards={rewards}
-                onRedeemCode={async (code) => {
-                  if (!onRedeemCode) {
-                    throw new Error(
-                      lang === 'en'
-                        ? 'Code redemption service is currently unavailable.'
-                        : 'خدمة شحن الأكواد غير متاحة حالياً.'
-                    );
-                  }
-                  return await onRedeemCode(code);
-                }}
-                onUnlockLecture={async (lec) => {
-                  if (onUnlockLecture) await onUnlockLecture(lec);
-                }}
-                onUnlockAttachment={async (file) => {
-                  if (onUnlockAttachment) await onUnlockAttachment(file);
-                }}
-                onClaimReward={async (rew) => {
-                  if (onClaimReward) await onClaimReward(rew);
-                }}
-                onOpenLecture={(lec) => {
-                  setActiveLecture(lec);
-                  setActiveTab('lectures');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                onGoToFiles={() => setActiveTab('files')}
-              />
+              <Suspense fallback={<StudentTabFallback />}>
+                <PointsWalletTab
+                  lang={lang}
+                  currentUser={currentUser}
+                  gradeTitle={getGradeTitle(selectedGrade)}
+                  selectedGrade={selectedGrade}
+                  filteredLectures={filteredLectures}
+                  filteredAttachments={filteredAttachments}
+                  rewards={rewards}
+                  onRedeemCode={async (code) => {
+                    if (!onRedeemCode) {
+                      throw new Error(
+                        lang === 'en'
+                          ? 'Code redemption service is currently unavailable.'
+                          : 'خدمة شحن الأكواد غير متاحة حالياً.'
+                      );
+                    }
+                    return await onRedeemCode(code);
+                  }}
+                  onUnlockLecture={async (lec) => {
+                    if (onUnlockLecture) await onUnlockLecture(lec);
+                  }}
+                  onUnlockAttachment={async (file) => {
+                    if (onUnlockAttachment) await onUnlockAttachment(file);
+                  }}
+                  onClaimReward={async (rew) => {
+                    if (onClaimReward) await onClaimReward(rew);
+                  }}
+                  onOpenLecture={(lec) => {
+                    setActiveLecture(lec);
+                    setActiveTab('lectures');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  onGoToFiles={() => setActiveTab('files')}
+                />
+              </Suspense>
             )}
 
             {/* 5. NOTIFICATIONS & ANNOUNCEMENTS TAB */}
             {activeTab === 'notifications' && !activeQuiz && featureFlags.enableNotifications && (
-              <StudentNotificationsTab
-                notifications={visibleNotifications}
-                readNotificationIds={readNotificationIds}
-                gradeTitle={getGradeTitle(selectedGrade)}
-                onMarkAllRead={markAllNotificationsRead}
-                onMarkOneRead={markNotificationRead}
-                onNavigateTab={(tab) => {
-                  const safeTab = (tab as string) === 'study-hub' ? 'lectures' : tab;
-                  setActiveTab(safeTab);
-                  setActiveQuiz(null);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-              />
+              <Suspense fallback={<StudentTabFallback />}>
+                <StudentNotificationsTab
+                  notifications={visibleNotifications}
+                  readNotificationIds={readNotificationIds}
+                  gradeTitle={getGradeTitle(selectedGrade)}
+                  onMarkAllRead={markAllNotificationsRead}
+                  onMarkOneRead={markNotificationRead}
+                  onNavigateTab={(tab) => {
+                    const safeTab = (tab as string) === 'study-hub' ? 'lectures' : tab;
+                    setActiveTab(safeTab);
+                    setActiveQuiz(null);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                />
+              </Suspense>
             )}
 
             {/* 7. DEDICATED FULL-PAGE STUDENT PROFILE */}
             {activeTab === 'profile' && !activeQuiz && currentUser && (
-              <StudentProfileModal
-                isOpen={true}
-                onClose={() => setActiveTab(lastTabBeforeProfileRef.current || 'lectures')}
-                currentUser={currentUser}
-                siteConfig={siteConfig}
-                cloudinaryConfig={cloudinaryConfig}
-                completedLecturesCount={completedLecturesCount}
-                passedQuizzesCount={passedQuizzesCount}
-                onSaveProfile={(updatedUser, nextCustom) => {
-                  setCustomProfile(nextCustom);
-                  if (updatedUser.grade) {
-                    setSelectedGrade(updatedUser.grade);
-                  }
-                  onUpdateStudentProfile?.(
-                    updatedUser,
-                    lang === 'en'
-                      ? 'Profile updated successfully!'
-                      : 'تم حفظ وتحديث ملفك الشخصي بنجاح!'
-                  );
-                }}
-              />
+              <Suspense fallback={<StudentTabFallback />}>
+                <StudentProfileModal
+                  isOpen={true}
+                  onClose={() => setActiveTab(lastTabBeforeProfileRef.current || 'lectures')}
+                  currentUser={currentUser}
+                  siteConfig={siteConfig}
+                  cloudinaryConfig={cloudinaryConfig}
+                  completedLecturesCount={completedLecturesCount}
+                  passedQuizzesCount={passedQuizzesCount}
+                  onSaveProfile={(updatedUser, nextCustom) => {
+                    setCustomProfile(nextCustom);
+                    if (updatedUser.grade) {
+                      setSelectedGrade(updatedUser.grade);
+                    }
+                    onUpdateStudentProfile?.(
+                      updatedUser,
+                      lang === 'en'
+                        ? 'Profile updated successfully!'
+                        : 'تم حفظ وتحديث ملفك الشخصي بنجاح!'
+                    );
+                  }}
+                />
+              </Suspense>
             )}
           </div>
         </div>
