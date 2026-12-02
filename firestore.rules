@@ -444,7 +444,7 @@ service cloud.firestore {
         isAdmin() ||
         (
           isSignedIn() &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt', 'createdAt']) &&
           existing().active == true &&
           existing().usedCount < existing().maxUses &&
           incoming().usedCount == existing().usedCount + 1 &&
@@ -527,17 +527,17 @@ service cloud.firestore {
                   'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
                   'avatarUrl', 'score', 'profileCompleted', 'watchedLectureIds',
                   'passedQuizIds', 'quizScores', 'cancelledQuizIds', 'quizViolations',
-                  'updatedAt'
+                  'createdAt', 'updatedAt'
                 ]) ||
                 // Action 2: Redeem Code Atomic Credit
                 (
-                  incoming().diff(existing()).affectedKeys().hasOnly(['points', 'lastRedeemedCode', 'pointsHistory', 'updatedAt']) &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['points', 'lastRedeemedCode', 'pointsHistory', 'createdAt', 'updatedAt']) &&
                   incoming().lastRedeemedCode is string &&
                   isValidId(incoming().lastRedeemedCode) &&
                   !exists(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)/redemptions/$(request.auth.uid)) &&
                   existsAfter(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)/redemptions/$(request.auth.uid)) &&
                   (
-                    (!('points' in existing()) && incoming().points == get(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)).data.points) ||
+                    ((!('points' in existing()) || existing().points == null) && incoming().points == get(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)).data.points) ||
                     ('points' in existing() && existing().points is number && incoming().points == existing().points + get(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)).data.points)
                   )
                 ) ||
@@ -545,7 +545,7 @@ service cloud.firestore {
                 (
                   incoming().diff(existing()).affectedKeys().hasOnly([
                     'points', 'unlockedLectureIds', 'unlockedAttachmentIds', 'claimedRewardIds',
-                    'pointsHistory', 'lastSpendTargetType', 'lastSpendTargetId', 'updatedAt'
+                    'pointsHistory', 'lastSpendTargetType', 'lastSpendTargetId', 'createdAt', 'updatedAt'
                   ]) &&
                   'points' in existing() &&
                   existing().points is number &&

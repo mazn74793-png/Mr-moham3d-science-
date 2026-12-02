@@ -1582,6 +1582,8 @@ async function ensureStudentCloudDocExists(student: UserProfile): Promise<string
   const uid = fbUser.uid;
   const studentRef = doc(db, 'students', uid);
   const snap = await getDoc(studentRef);
+  const isTeacherPreview = student.role === 'teacher';
+
   if (!snap.exists()) {
     await saveStudentToCloud(
       {
@@ -1590,10 +1592,32 @@ async function ensureStudentCloudDocExists(student: UserProfile): Promise<string
         email: fbUser.email || student.email || '',
         avatarUrl: fbUser.photoURL || student.avatarUrl || '',
         role: 'student',
+        approvalStatus:
+          isTeacherPreview || student.approvalStatus === 'approved'
+            ? 'approved'
+            : student.approvalStatus || 'pending',
       },
       uid,
-      false
+      isTeacherPreview
     );
+  } else if (isTeacherPreview) {
+    const existingData = snap.data() as Record<string, any>;
+    const hasNullField = Object.values(existingData).some((v) => v === null);
+    if (hasNullField || !existingData.createdAt || existingData.approvalStatus !== 'approved') {
+      await saveStudentToCloud(
+        {
+          ...student,
+          ...(existingData as Partial<UserProfile>),
+          id: uid,
+          email: fbUser.email || existingData.email || student.email || '',
+          avatarUrl: fbUser.photoURL || existingData.avatarUrl || student.avatarUrl || '',
+          role: 'student',
+          approvalStatus: 'approved',
+        },
+        uid,
+        true
+      );
+    }
   }
   return uid;
 }
@@ -1612,85 +1636,147 @@ export async function redeemCodeForStudent(
     throw new Error('من فضلك أدخل كود شحن صحيح (مثال: CHEM-2026).');
   }
 
-  const uid = await ensureStudentCloudDocExists(student);
-  const codeRef = doc(db, 'redeemCodes', cleanCode);
-  const redemptionRef = doc(db, 'redeemCodes', cleanCode, 'redemptions', uid);
-  const studentRef = doc(db, 'students', uid);
+  const fbUser = auth.currentUser;
+  if (!fbUser) {
+    throw new Error('يرجى تسجيل الدخول أولاً لتفعيل الأكواد واستخدام محفظة النقاط بأمان.');
+  }
 
-  const txResult = await runTransaction(db, async (tx) => {
-    const [codeSnap, redemptionSnap, studentSnap] = await Promise.all([
-      tx.get(codeRef),
-      tx.get(redemptionRef),
-      tx.get(studentRef),
-    ]);
+  const executeRedemption = async (): Promise<{
+    pointsAdded: number;
+    newBalance: number;
+    code: string;
+    updatedStudent: UserProfile;
+  }> => {
+    const uid = await ensureStudentCloudDocExists(student);
+    const codeRef = doc(db, 'redeemCodes', cleanCode);
+    const redemptionRef = doc(db, 'redeemCodes', cleanCode, 'redemptions', uid);
+    const studentRef = doc(db, 'students', uid);
 
-    if (!codeSnap.exists()) {
-      throw new Error('كود الشحن غير صحيح أو غير موجود، تأكد من كتابة الأحرف بشكل سليم.');
-    }
+    return await runTransaction(db, async (tx) => {
+      const [codeSnap, redemptionSnap, studentSnap] = await Promise.all([
+        tx.get(codeRef),
+        tx.get(redemptionRef),
+        tx.get(studentRef),
+      ]);
 
-    const codeData = codeSnap.data() as RedeemCode;
-    if (!codeData.active) {
-      throw new Error('هذا الكود متوقف حالياً من قبل الإدارة.');
-    }
-    if ((codeData.usedCount || 0) >= (codeData.maxUses || 1)) {
-      throw new Error('عذراً، تم استهلاك الحد الأقصى لاستخدامات هذا الكود بالكامل.');
-    }
-    if (redemptionSnap.exists()) {
-      throw new Error('لقد قمت بشحن هذا الكود من قبل في حسابك.');
-    }
-    if (!studentSnap.exists()) {
-      throw new Error('تعذر العثور على ملف الطالب السحابي.');
-    }
+      if (!codeSnap.exists()) {
+        throw new Error('كود الشحن غير صحيح أو غير موجود، تأكد من كتابة الأحرف بشكل سليم.');
+      }
 
-    const currentStudent = studentSnap.data() as UserProfile;
-    const currentPoints = Number(currentStudent.points) || 0;
-    const rewardPoints = Number(codeData.points) || 0;
-    const newBalance = currentPoints + rewardPoints;
+      const codeData = codeSnap.data() as RedeemCode & { createdAt?: unknown };
+      if (!codeData.active) {
+        throw new Error('هذا الكود متوقف حالياً من قبل الإدارة.');
+      }
+      const currentUsedCount = Math.max(0, Math.round(Number(codeData.usedCount) || 0));
+      const maxUses = Math.max(1, Math.round(Number(codeData.maxUses) || 1));
+      if (currentUsedCount >= maxUses) {
+        throw new Error('عذراً، تم استهلاك الحد الأقصى لاستخدامات هذا الكود بالكامل.');
+      }
+      if (redemptionSnap.exists()) {
+        throw new Error('لقد قمت بشحن هذا الكود من قبل في حسابك.');
+      }
+      if (!studentSnap.exists()) {
+        throw new Error('تعذر العثور على ملف الطالب السحابي.');
+      }
 
-    const historyEntry: PointsHistoryEntry = stripUndefinedDeep({
-      id: `pt-${Date.now()}`,
-      type: 'redeem',
-      title: codeData.label ? `شحن كود (${codeData.label})` : `شحن كود: ${cleanCode}`,
-      delta: rewardPoints,
-      code: cleanCode,
-      date: new Date().toISOString().split('T')[0],
-    });
-    const nextHistory = [historyEntry, ...(currentStudent.pointsHistory || [])].slice(0, 50);
+      const currentStudent = studentSnap.data() as UserProfile & { createdAt?: unknown };
+      if (currentStudent.isBlocked) {
+        throw new Error('هذا الحساب محظور من الإدارة ولا يمكنه شحن الأكواد.');
+      }
+      if (currentStudent.approvalStatus === 'rejected') {
+        throw new Error('تم رفض تفعيل هذا الحساب من الإدارة، يرجى التواصل مع الدعم.');
+      }
 
-    tx.set(redemptionRef, {
-      uid,
-      studentName: (currentStudent.name || student.name || 'طالب').slice(0, 200),
-      code: cleanCode,
-      points: rewardPoints,
-      redeemedAt: serverTimestamp(),
-    });
+      const currentPoints = Math.max(0, Math.round(Number(currentStudent.points) || 0));
+      const rewardPoints = Math.max(1, Math.round(Number(codeData.points) || 0));
+      const newBalance = currentPoints + rewardPoints;
 
-    tx.update(codeRef, {
-      usedCount: (codeData.usedCount || 0) + 1,
-      updatedAt: serverTimestamp(),
-    });
+      const historyEntry: PointsHistoryEntry = stripUndefinedDeep({
+        id: `pt-${Date.now()}`,
+        type: 'redeem',
+        title: codeData.label ? `شحن كود (${codeData.label})` : `شحن كود: ${cleanCode}`,
+        delta: rewardPoints,
+        code: cleanCode,
+        date: new Date().toISOString().split('T')[0],
+      });
+      const existingHistory = Array.isArray(currentStudent.pointsHistory)
+        ? currentStudent.pointsHistory
+            .map((entry) => stripUndefinedDeep(entry))
+            .filter((entry) => isPlainObject(entry))
+        : [];
+      const nextHistory = [historyEntry, ...existingHistory].slice(0, 50);
 
-    tx.update(studentRef, {
-      points: newBalance,
-      lastRedeemedCode: cleanCode,
-      pointsHistory: nextHistory,
-      updatedAt: serverTimestamp(),
-    });
+      const safeStudentName =
+        String(currentStudent.name || student.name || 'طالب').trim().slice(0, 200) || 'طالب';
 
-    return {
-      pointsAdded: rewardPoints,
-      newBalance,
-      code: cleanCode,
-      updatedStudent: {
-        ...currentStudent,
-        id: uid,
+      tx.set(redemptionRef, {
+        uid,
+        studentName: safeStudentName,
+        code: cleanCode,
+        points: rewardPoints,
+        redeemedAt: serverTimestamp(),
+      });
+
+      const codeUpdate: Record<string, any> = {
+        usedCount: currentUsedCount + 1,
+        updatedAt: serverTimestamp(),
+      };
+      if (!codeData.createdAt) {
+        codeUpdate.createdAt = serverTimestamp();
+      }
+      tx.update(codeRef, codeUpdate);
+
+      const studentUpdate: Record<string, any> = {
         points: newBalance,
+        lastRedeemedCode: cleanCode,
         pointsHistory: nextHistory,
-      },
-    };
-  });
+        updatedAt: serverTimestamp(),
+      };
+      if (!currentStudent.createdAt) {
+        studentUpdate.createdAt = serverTimestamp();
+      }
+      tx.update(studentRef, studentUpdate);
 
-  return txResult;
+      return {
+        pointsAdded: rewardPoints,
+        newBalance,
+        code: cleanCode,
+        updatedStudent: {
+          ...currentStudent,
+          id: uid,
+          points: newBalance,
+          pointsHistory: nextHistory,
+        },
+      };
+    });
+  };
+
+  try {
+    return await executeRedemption();
+  } catch (err: any) {
+    const details = extractFirestoreErrorDetails(err);
+    if (details.isPermissionDenied) {
+      try {
+        await fbUser.getIdToken(true);
+        return await executeRedemption();
+      } catch (retryErr: any) {
+        const retryDetails = extractFirestoreErrorDetails(retryErr);
+        if (retryDetails.isPermissionDenied) {
+          console.error('Redeem code permission denied:', {
+            code: cleanCode,
+            uid: fbUser.uid,
+            email: fbUser.email,
+            rawMessage: retryDetails.rawMessage,
+          });
+          throw new Error(
+            'تعذر شحن الكود بسبب صلاحيات الحساب السحابية. تأكد من موافقة الإدارة على حسابك أو أعد تسجيل الدخول ثم حاول مرة أخرى.'
+          );
+        }
+        throw retryErr;
+      }
+    }
+    throw err;
+  }
 }
 
 export async function unlockLectureWithPoints(
