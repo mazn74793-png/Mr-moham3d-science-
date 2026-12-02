@@ -1651,6 +1651,7 @@ export async function redeemCodeForStudent(
     approvalStatus?: string;
     role?: string;
     codeActive?: boolean;
+    schemaHint?: string;
   } = {};
 
   const executeRedemption = async (): Promise<{
@@ -1696,9 +1697,68 @@ export async function redeemCodeForStudent(
         throw new Error('تعذر العثور على ملف الطالب السحابي.');
       }
 
-      const currentStudent = studentSnap.data() as UserProfile & { createdAt?: unknown };
+      const currentStudent = studentSnap.data() as UserProfile & {
+        uid?: string;
+        createdAt?: unknown;
+      };
       diagMeta.approvalStatus = currentStudent.approvalStatus || 'none';
       diagMeta.role = currentStudent.role;
+
+      const allowedCodeKeys = new Set([
+        'id',
+        'code',
+        'points',
+        'maxUses',
+        'usedCount',
+        'active',
+        'label',
+        'createdBy',
+        'createdAtDate',
+        'createdAt',
+        'updatedAt',
+      ]);
+      const allowedStudentKeys = new Set([
+        'id',
+        'uid',
+        'name',
+        'email',
+        'role',
+        'grade',
+        'phone',
+        'parentPhone',
+        'governorate',
+        'avatarUrl',
+        'score',
+        'profileCompleted',
+        'watchedLectureIds',
+        'passedQuizIds',
+        'quizScores',
+        'joinedAt',
+        'points',
+        'unlockedLectureIds',
+        'unlockedAttachmentIds',
+        'claimedRewardIds',
+        'pointsHistory',
+        'lastRedeemedCode',
+        'lastSpendTargetType',
+        'lastSpendTargetId',
+        'isBlocked',
+        'blockReason',
+        'approvalStatus',
+        'cancelledQuizIds',
+        'quizViolations',
+        'createdAt',
+        'updatedAt',
+      ]);
+      const extraCodeKeys = Object.keys(codeData).filter((k) => !allowedCodeKeys.has(k));
+      const extraStuKeys = Object.keys(currentStudent).filter((k) => !allowedStudentKeys.has(k));
+      const notes: string[] = [];
+      if (extraCodeKeys.length) notes.push(`cExtra=${extraCodeKeys.join(',')}`);
+      if (extraStuKeys.length) notes.push(`sExtra=${extraStuKeys.join(',')}`);
+      if (!codeData.createdAtDate) notes.push('cNoDate');
+      if (currentStudent.id !== uid) notes.push('sIdMismatch');
+      diagMeta.schemaHint = notes.join(';');
+
       if (currentStudent.isBlocked) {
         throw new Error('هذا الحساب محظور من الإدارة ولا يمكنه شحن الأكواد.');
       }
@@ -1758,6 +1818,15 @@ export async function redeemCodeForStudent(
         pointsHistory: nextHistory,
         updatedAt: serverTimestamp(),
       };
+      if (!currentStudent.uid) {
+        studentUpdate.uid = uid;
+      }
+      if (typeof currentStudent.phone !== 'string') {
+        studentUpdate.phone = String(student.phone || '').slice(0, 50);
+      }
+      if (typeof currentStudent.profileCompleted !== 'boolean') {
+        studentUpdate.profileCompleted = Boolean(student.profileCompleted);
+      }
       if (!currentStudent.createdAt) {
         studentUpdate.createdAt = serverTimestamp();
       }
@@ -1804,8 +1873,9 @@ export async function redeemCodeForStudent(
               'حسابك لا يزال بانتظار موافقة الإدارة في السحابة قبل التمكن من شحن الأكواد.'
             );
           }
+          const extra = diagMeta.schemaHint ? ` | ${diagMeta.schemaHint}` : '';
           throw new Error(
-            `تعذر شحن الكود بسبب صلاحيات الحساب السحابية. تأكد من موافقة الإدارة على حسابك أو أعد تسجيل الدخول ثم حاول مرة أخرى. [${currentStep} | ${diagMeta.role || student.role} | ${diagMeta.approvalStatus || 'unknown'}]`
+            `تعذر شحن الكود بسبب صلاحيات الحساب السحابية. تأكد من موافقة الإدارة على حسابك أو أعد تسجيل الدخول ثم حاول مرة أخرى. [${currentStep} | ${diagMeta.role || student.role} | ${diagMeta.approvalStatus || 'unknown'}${extra}]`
           );
         }
         throw retryErr;
