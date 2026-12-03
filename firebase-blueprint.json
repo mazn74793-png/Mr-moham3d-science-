@@ -165,6 +165,7 @@
         "claimedRewardIds": { "type": "array", "description": "Up to 500 claimed reward IDs" },
         "pointsHistory": { "type": "array", "description": "Up to 50 recent points transactions" },
         "lastRedeemedCode": { "type": "string", "maxLength": 128 },
+        "redeemedCodeIds": { "type": "array", "description": "Up to 500 redeemed voucher code IDs" },
         "lastSpendTargetType": { "type": "string", "enum": ["lecture", "attachment", "reward"] },
         "lastSpendTargetId": { "type": "string", "maxLength": 128 },
         "isBlocked": { "type": "boolean" },
@@ -205,9 +206,11 @@
         "studentName": { "type": "string", "maxLength": 200 },
         "code": { "type": "string", "maxLength": 64 },
         "points": { "type": "number" },
+        "usedCountApplied": { "type": "boolean" },
+        "walletCredited": { "type": "boolean" },
         "redeemedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "studentName", "code", "points", "redeemedAt"]
+      "required": ["uid", "studentName", "code", "points", "usedCountApplied", "walletCredited", "redeemedAt"]
     },
     "PointReward": {
       "title": "PointReward",

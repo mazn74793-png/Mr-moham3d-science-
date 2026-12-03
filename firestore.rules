@@ -259,7 +259,7 @@ service cloud.firestore {
           'governorate', 'avatarUrl', 'score', 'profileCompleted', 'watchedLectureIds',
           'passedQuizIds', 'quizScores', 'joinedAt', 'points', 'unlockedLectureIds',
           'unlockedAttachmentIds', 'claimedRewardIds', 'pointsHistory',
-          'lastRedeemedCode', 'lastSpendTargetType', 'lastSpendTargetId',
+          'lastRedeemedCode', 'redeemedCodeIds', 'lastSpendTargetType', 'lastSpendTargetId',
           'isBlocked', 'blockReason', 'approvalStatus', 'cancelledQuizIds', 'quizViolations',
           'createdAt', 'updatedAt'
         ]) &&
@@ -285,6 +285,7 @@ service cloud.firestore {
         (!('claimedRewardIds' in data) || data.claimedRewardIds == null || (data.claimedRewardIds is list && data.claimedRewardIds.size() <= 500 && (data.claimedRewardIds.size() == 0 || data.claimedRewardIds[0] is string))) &&
         (!('pointsHistory' in data) || data.pointsHistory == null || (data.pointsHistory is list && data.pointsHistory.size() <= 50 && (data.pointsHistory.size() == 0 || data.pointsHistory[0] is map))) &&
         (!('lastRedeemedCode' in data) || data.lastRedeemedCode == null || (data.lastRedeemedCode is string && data.lastRedeemedCode.size() <= 128)) &&
+        (!('redeemedCodeIds' in data) || data.redeemedCodeIds == null || (data.redeemedCodeIds is list && data.redeemedCodeIds.size() <= 500 && (data.redeemedCodeIds.size() == 0 || data.redeemedCodeIds[0] is string))) &&
         (!('lastSpendTargetType' in data) || data.lastSpendTargetType == null || data.lastSpendTargetType in ['lecture', 'attachment', 'reward']) &&
         (!('lastSpendTargetId' in data) || data.lastSpendTargetId == null || (data.lastSpendTargetId is string && data.lastSpendTargetId.size() <= 128)) &&
         (!('isBlocked' in data) || data.isBlocked == null || data.isBlocked is bool) &&
@@ -309,12 +310,14 @@ service cloud.firestore {
     }
 
     function isValidCodeRedemption(data, codeId, studentUid) {
-      return data.keys().hasAll(['uid', 'studentName', 'code', 'points', 'redeemedAt']) &&
-        data.keys().hasOnly(['uid', 'studentName', 'code', 'points', 'redeemedAt']) &&
+      return data.keys().hasAll(['uid', 'studentName', 'code', 'points', 'usedCountApplied', 'walletCredited', 'redeemedAt']) &&
+        data.keys().hasOnly(['uid', 'studentName', 'code', 'points', 'usedCountApplied', 'walletCredited', 'redeemedAt']) &&
         data.uid is string && data.uid == studentUid && data.uid.size() <= 128 &&
         data.studentName is string && data.studentName.size() <= 200 &&
         data.code is string && data.code == codeId && data.code.size() <= 64 &&
-        data.points is number && data.points > 0 && data.points <= 100000;
+        data.points is number && data.points > 0 && data.points <= 100000 &&
+        data.usedCountApplied is bool &&
+        data.walletCredited is bool;
     }
 
     function isValidRedemptionAgainstCode(incomingData, codeDoc) {
@@ -331,16 +334,15 @@ service cloud.firestore {
         incomingData.points == codeDoc.points;
     }
 
-    function isValidStudentCodeCredit(incomingData, existingData, codeDoc, afterCodeDoc) {
+    function isValidStudentCodeCredit(incomingData, existingData, codeDoc) {
       return 'active' in codeDoc &&
         codeDoc.active == true &&
         'usedCount' in codeDoc &&
         codeDoc.usedCount is number &&
         'maxUses' in codeDoc &&
         codeDoc.maxUses is number &&
-        codeDoc.usedCount < codeDoc.maxUses &&
-        'usedCount' in afterCodeDoc &&
-        afterCodeDoc.usedCount == codeDoc.usedCount + 1 &&
+        codeDoc.usedCount >= 1 &&
+        codeDoc.usedCount <= codeDoc.maxUses &&
         'points' in codeDoc &&
         codeDoc.points is number &&
         codeDoc.points > 0 &&
@@ -497,8 +499,8 @@ service cloud.firestore {
           existing().active == true &&
           existing().usedCount < existing().maxUses &&
           incoming().usedCount == existing().usedCount + 1 &&
-          !exists(/databases/$(database)/documents/redeemCodes/$(codeId)/redemptions/$(request.auth.uid)) &&
-          existsAfter(/databases/$(database)/documents/redeemCodes/$(codeId)/redemptions/$(request.auth.uid))
+          exists(/databases/$(database)/documents/redeemCodes/$(codeId)/redemptions/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/redeemCodes/$(codeId)/redemptions/$(request.auth.uid)).data.usedCountApplied == false
         ) ||
         isAdmin()
       );
@@ -513,13 +515,39 @@ service cloud.firestore {
           isValidId(studentUid) &&
           request.auth.uid == studentUid &&
           isValidCodeRedemption(incoming(), codeId, studentUid) &&
+          incoming().usedCountApplied == false &&
+          incoming().walletCredited == false &&
           incoming().redeemedAt == request.time &&
-          !exists(/databases/$(database)/documents/redeemCodes/$(codeId)/redemptions/$(studentUid)) &&
           isValidRedemptionAgainstCode(
             incoming(),
             get(/databases/$(database)/documents/redeemCodes/$(codeId)).data
           );
-        allow update, delete: if isAdmin() && isValidId(codeId) && isValidId(studentUid);
+        allow update: if isValidId(codeId) && isValidId(studentUid) && isValidCodeRedemption(incoming(), codeId, studentUid) && (
+          (
+            isSignedIn() &&
+            request.auth.uid == studentUid &&
+            incoming().uid == existing().uid &&
+            incoming().studentName == existing().studentName &&
+            incoming().code == existing().code &&
+            incoming().points == existing().points &&
+            incoming().redeemedAt == existing().redeemedAt &&
+            (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['usedCountApplied']) &&
+                existing().usedCountApplied == false &&
+                incoming().usedCountApplied == true
+              ) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['walletCredited']) &&
+                existing().usedCountApplied == true &&
+                existing().walletCredited == false &&
+                incoming().walletCredited == true
+              )
+            )
+          ) ||
+          isAdmin()
+        );
+        allow delete: if isAdmin() && isValidId(codeId) && isValidId(studentUid);
       }
     }
 
@@ -579,21 +607,35 @@ service cloud.firestore {
                   'passedQuizIds', 'quizScores', 'cancelledQuizIds', 'quizViolations',
                   'joinedAt', 'createdAt', 'updatedAt'
                 ]) ||
-                // Action 2: Redeem Code Atomic Credit
+                // Action 2: Redeem Code Verified Credit
                 (
-                  incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'phone', 'profileCompleted', 'points', 'lastRedeemedCode', 'pointsHistory', 'createdAt', 'updatedAt']) &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'phone', 'profileCompleted', 'points', 'lastRedeemedCode', 'redeemedCodeIds', 'pointsHistory', 'createdAt', 'updatedAt']) &&
                   (!('phone' in existing()) || existing().phone == null || !(existing().phone is string) || incoming().phone == existing().phone) &&
                   (!('profileCompleted' in existing()) || existing().profileCompleted == null || !(existing().profileCompleted is bool) || incoming().profileCompleted == existing().profileCompleted) &&
                   'lastRedeemedCode' in incoming() &&
                   incoming().lastRedeemedCode is string &&
                   isValidId(incoming().lastRedeemedCode) &&
-                  !exists(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)/redemptions/$(request.auth.uid)) &&
-                  existsAfter(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)/redemptions/$(request.auth.uid)) &&
+                  'redeemedCodeIds' in incoming() &&
+                  incoming().redeemedCodeIds is list &&
+                  incoming().redeemedCodeIds.size() <= 500 &&
+                  incoming().lastRedeemedCode in incoming().redeemedCodeIds &&
+                  (
+                    ((!('redeemedCodeIds' in existing()) || existing().redeemedCodeIds == null) && incoming().redeemedCodeIds.size() == 1) ||
+                    (
+                      'redeemedCodeIds' in existing() &&
+                      existing().redeemedCodeIds is list &&
+                      !(incoming().lastRedeemedCode in existing().redeemedCodeIds) &&
+                      incoming().redeemedCodeIds.size() == existing().redeemedCodeIds.size() + 1 &&
+                      incoming().redeemedCodeIds.hasAll(existing().redeemedCodeIds)
+                    )
+                  ) &&
+                  exists(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)/redemptions/$(request.auth.uid)) &&
+                  get(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)/redemptions/$(request.auth.uid)).data.usedCountApplied == true &&
+                  get(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)/redemptions/$(request.auth.uid)).data.walletCredited == false &&
                   isValidStudentCodeCredit(
                     incoming(),
                     existing(),
-                    get(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)).data,
-                    getAfter(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)).data
+                    get(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)).data
                   )
                 ) ||
                 // Action 3: Spend Points to Unlock Lecture, Handout, or Reward

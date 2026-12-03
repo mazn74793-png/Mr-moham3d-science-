@@ -1244,6 +1244,11 @@ export async function saveStudentToCloud(
           : Array.isArray(existingData?.pointsHistory)
             ? existingData.pointsHistory
             : [];
+        const resolvedRedeemedCodeIds = Array.isArray(student.redeemedCodeIds)
+          ? student.redeemedCodeIds
+          : Array.isArray(existingData?.redeemedCodeIds)
+            ? existingData.redeemedCodeIds
+            : undefined;
 
         const rawSpendType = existingData?.lastSpendTargetType;
         const validSpendType =
@@ -1279,6 +1284,9 @@ export async function saveStudentToCloud(
             .filter((entry: any) => isPlainObject(entry))
             .slice(0, 50),
           lastRedeemedCode: validRedeemedCode,
+          redeemedCodeIds: resolvedRedeemedCodeIds
+            ? resolvedRedeemedCodeIds.map((x: any) => String(x)).filter(Boolean).slice(0, 500)
+            : undefined,
           lastSpendTargetType: validSpendType,
           lastSpendTargetId: validSpendTargetId,
           isBlocked:
@@ -1607,7 +1615,12 @@ async function ensureStudentCloudDocExists(student: UserProfile): Promise<string
   }
   const uid = fbUser.uid;
   const studentRef = doc(db, 'students', uid);
-  const snap = await getDoc(studentRef);
+  let snap;
+  try {
+    snap = await getDocFromServer(studentRef);
+  } catch {
+    snap = await getDoc(studentRef);
+  }
   const isTeacherPreview = student.role === 'teacher';
 
   if (!snap.exists()) {
@@ -1660,15 +1673,51 @@ async function ensureStudentCloudDocExists(student: UserProfile): Promise<string
       !existingData.name.trim() ||
       existingData.name.length > 200
     ) {
-      repair1A.name = String(student.name || fbUser.displayName || 'طالب منصة')
-        .trim()
-        .slice(0, 200) || 'طالب منصة';
+      repair1A.name =
+        String(student.name || fbUser.displayName || 'طالب منصة')
+          .trim()
+          .slice(0, 200) || 'طالب منصة';
+    }
+    if (
+      existingData.email !== undefined &&
+      existingData.email !== null &&
+      (typeof existingData.email !== 'string' || existingData.email.length > 200)
+    ) {
+      repair1A.email = String(fbUser.email || student.email || '').slice(0, 200);
     }
     if (typeof existingData.phone !== 'string' || existingData.phone.length > 50) {
       repair1A.phone = String(student.phone || '').slice(0, 50);
     }
+    if (
+      existingData.parentPhone !== undefined &&
+      existingData.parentPhone !== null &&
+      (typeof existingData.parentPhone !== 'string' || existingData.parentPhone.length > 50)
+    ) {
+      repair1A.parentPhone = String(student.parentPhone || '').slice(0, 50);
+    }
+    if (
+      existingData.governorate !== undefined &&
+      existingData.governorate !== null &&
+      (typeof existingData.governorate !== 'string' || existingData.governorate.length > 150)
+    ) {
+      repair1A.governorate = String(student.governorate || '').slice(0, 150);
+    }
+    if (
+      existingData.avatarUrl !== undefined &&
+      existingData.avatarUrl !== null &&
+      (typeof existingData.avatarUrl !== 'string' || existingData.avatarUrl.length > 2000)
+    ) {
+      repair1A.avatarUrl = String(fbUser.photoURL || student.avatarUrl || '').slice(0, 2000);
+    }
     if (typeof existingData.profileCompleted !== 'boolean') {
       repair1A.profileCompleted = Boolean(student.profileCompleted);
+    }
+    if (
+      existingData.joinedAt !== undefined &&
+      existingData.joinedAt !== null &&
+      (typeof existingData.joinedAt !== 'string' || existingData.joinedAt.length > 50)
+    ) {
+      repair1A.joinedAt = new Date().toISOString().split('T')[0];
     }
     if (
       existingData.grade !== undefined &&
@@ -1687,9 +1736,61 @@ async function ensureStudentCloudDocExists(student: UserProfile): Promise<string
     ) {
       repair1A.createdAt = serverTimestamp();
     }
+
+    const canRun1BRepair =
+      existingData.approvalStatus === undefined ||
+      existingData.approvalStatus === null ||
+      existingData.approvalStatus === '' ||
+      existingData.approvalStatus === 'approved';
+    if (canRun1BRepair) {
+      const isBadList = (val: unknown, max: number) =>
+        val !== undefined &&
+        val !== null &&
+        (!Array.isArray(val) || val.length > max || (val.length > 0 && typeof val[0] !== 'string'));
+
+      if (
+        existingData.score !== undefined &&
+        existingData.score !== null &&
+        (typeof existingData.score !== 'number' || !Number.isFinite(existingData.score))
+      ) {
+        repair1A.score = Number(existingData.score) || 0;
+      }
+      if (isBadList(existingData.watchedLectureIds, 500)) {
+        repair1A.watchedLectureIds = Array.isArray(existingData.watchedLectureIds)
+          ? existingData.watchedLectureIds.map((x: unknown) => String(x)).filter(Boolean).slice(0, 500)
+          : [];
+      }
+      if (isBadList(existingData.passedQuizIds, 500)) {
+        repair1A.passedQuizIds = Array.isArray(existingData.passedQuizIds)
+          ? existingData.passedQuizIds.map((x: unknown) => String(x)).filter(Boolean).slice(0, 500)
+          : [];
+      }
+      if (isBadList(existingData.cancelledQuizIds, 200)) {
+        repair1A.cancelledQuizIds = Array.isArray(existingData.cancelledQuizIds)
+          ? existingData.cancelledQuizIds.map((x: unknown) => String(x)).filter(Boolean).slice(0, 200)
+          : [];
+      }
+      if (
+        existingData.quizScores !== undefined &&
+        existingData.quizScores !== null &&
+        !isPlainObject(existingData.quizScores)
+      ) {
+        repair1A.quizScores = {};
+      }
+      if (
+        existingData.quizViolations !== undefined &&
+        existingData.quizViolations !== null &&
+        !isPlainObject(existingData.quizViolations)
+      ) {
+        repair1A.quizViolations = {};
+      }
+    }
+
     if (Object.keys(repair1A).length > 0) {
       repair1A.updatedAt = serverTimestamp();
-      await updateDoc(studentRef, repair1A).catch(() => {});
+      await updateDoc(studentRef, repair1A).catch((repairErr) => {
+        console.warn('Student pre-redeem repair skipped:', repairErr?.message || repairErr);
+      });
     }
   }
   return uid;
@@ -1714,7 +1815,13 @@ export async function redeemCodeForStudent(
     throw new Error('يرجى تسجيل الدخول أولاً لتفعيل الأكواد واستخدام محفظة النقاط بأمان.');
   }
 
-  let currentStep: 'ensureStudent' | 'txRead' | 'txCommit' = 'ensureStudent';
+  let currentStep:
+    | 'ensureStudent'
+    | 'preRead'
+    | 'step1_receipt'
+    | 'step2_incrementCode'
+    | 'step3a_creditStudent'
+    | 'step3b_lockReceipt' = 'ensureStudent';
   let diagMeta: {
     approvalStatus?: string;
     role?: string;
@@ -1730,6 +1837,14 @@ export async function redeemCodeForStudent(
     v === null ||
     (Array.isArray(v) && v.length <= maxItems && (v.length === 0 || typeof v[0] === 'string'));
 
+  const getServerOrCacheDoc = async (ref: ReturnType<typeof doc>) => {
+    try {
+      return await getDocFromServer(ref);
+    } catch {
+      return await getDoc(ref);
+    }
+  };
+
   const executeRedemption = async (): Promise<{
     pointsAdded: number;
     newBalance: number;
@@ -1742,344 +1857,505 @@ export async function redeemCodeForStudent(
     const redemptionRef = doc(db, 'redeemCodes', cleanCode, 'redemptions', uid);
     const studentRef = doc(db, 'students', uid);
 
-    return await runTransaction(db, async (tx) => {
-      currentStep = 'txRead';
-      const [codeSnap, redemptionSnap, studentSnap] = await Promise.all([
+    currentStep = 'preRead';
+    const [codeSnap, redemptionSnap, studentSnap] = await Promise.all([
+      getServerOrCacheDoc(codeRef),
+      getServerOrCacheDoc(redemptionRef),
+      getServerOrCacheDoc(studentRef),
+    ]);
+
+    if (!codeSnap.exists()) {
+      throw new Error('كود الشحن غير صحيح أو غير موجود، تأكد من كتابة الأحرف بشكل سليم.');
+    }
+
+    const codeData = codeSnap.data() as RedeemCode & { createdAt?: unknown };
+    diagMeta.codeActive = Boolean(codeData.active);
+    if (!codeData.active) {
+      throw new Error('هذا الكود متوقف حالياً من قبل الإدارة.');
+    }
+
+    const rawUsedCount = Number(codeData.usedCount);
+    const currentUsedCount = Number.isFinite(rawUsedCount) && rawUsedCount >= 0 ? rawUsedCount : 0;
+    const rawMaxUses = Number(codeData.maxUses);
+    const maxUses = Number.isFinite(rawMaxUses) && rawMaxUses >= 1 ? rawMaxUses : 1;
+
+    if (!studentSnap.exists()) {
+      throw new Error('تعذر العثور على ملف الطالب السحابي.');
+    }
+
+    const currentStudent = studentSnap.data() as UserProfile & {
+      uid?: string;
+      createdAt?: unknown;
+    };
+    diagMeta.approvalStatus = currentStudent.approvalStatus || 'none';
+    diagMeta.role = currentStudent.role;
+
+    if (currentStudent.isBlocked) {
+      throw new Error('هذا الحساب محظور من الإدارة ولا يمكنه شحن الأكواد.');
+    }
+    if (currentStudent.approvalStatus === 'rejected') {
+      throw new Error('تم رفض تفعيل هذا الحساب من الإدارة، يرجى التواصل مع الدعم.');
+    }
+
+    const rawCodePoints = Number(codeData.points);
+    if (!Number.isFinite(rawCodePoints) || rawCodePoints <= 0) {
+      throw new Error('قيمة النقاط المسجلة لهذا الكود غير صالحة، يرجى مراجعة الإدارة.');
+    }
+    const rewardPoints = rawCodePoints;
+
+    const existingRedeemedIdsPre = Array.isArray(currentStudent.redeemedCodeIds)
+      ? currentStudent.redeemedCodeIds.map((x) => String(x))
+      : [];
+    if (existingRedeemedIdsPre.includes(cleanCode)) {
+      if (
+        redemptionSnap.exists() &&
+        redemptionSnap.data()?.usedCountApplied === true &&
+        redemptionSnap.data()?.walletCredited === false
+      ) {
+        await updateDoc(redemptionRef, { walletCredited: true }).catch(() => {});
+      }
+      throw new Error('لقد قمت بشحن هذا الكود من قبل في حسابك.');
+    }
+
+    let receiptExists = redemptionSnap.exists();
+    let receiptUsedCountApplied = false;
+    if (receiptExists) {
+      const rData = redemptionSnap.data() as Record<string, any>;
+      const isTrackedReceipt =
+        typeof rData.usedCountApplied === 'boolean' && typeof rData.walletCredited === 'boolean';
+      if (!isTrackedReceipt || rData.walletCredited === true) {
+        throw new Error('لقد قمت بشحن هذا الكود من قبل في حسابك.');
+      }
+      receiptUsedCountApplied = rData.usedCountApplied === true;
+    } else if (currentUsedCount >= maxUses) {
+      throw new Error('عذراً، تم استهلاك الحد الأقصى لاستخدامات هذا الكود بالكامل.');
+    }
+
+    const rawCurrentPointsPre = Number(currentStudent.points);
+    const currentPointsPre =
+      Number.isFinite(rawCurrentPointsPre) && rawCurrentPointsPre >= 0 ? rawCurrentPointsPre : 0;
+    const newBalancePre = currentPointsPre + rewardPoints;
+    const nextRedeemedIdsPre = [...existingRedeemedIdsPre, cleanCode];
+
+    const allowedCodeKeys = new Set([
+      'id',
+      'code',
+      'points',
+      'maxUses',
+      'usedCount',
+      'active',
+      'label',
+      'createdBy',
+      'createdAtDate',
+      'createdAt',
+      'updatedAt',
+    ]);
+    const allowedStudentKeys = new Set([
+      'id',
+      'uid',
+      'name',
+      'email',
+      'role',
+      'grade',
+      'phone',
+      'parentPhone',
+      'governorate',
+      'avatarUrl',
+      'score',
+      'profileCompleted',
+      'watchedLectureIds',
+      'passedQuizIds',
+      'quizScores',
+      'joinedAt',
+      'points',
+      'unlockedLectureIds',
+      'unlockedAttachmentIds',
+      'claimedRewardIds',
+      'pointsHistory',
+      'lastRedeemedCode',
+      'redeemedCodeIds',
+      'lastSpendTargetType',
+      'lastSpendTargetId',
+      'isBlocked',
+      'blockReason',
+      'approvalStatus',
+      'cancelledQuizIds',
+      'quizViolations',
+      'createdAt',
+      'updatedAt',
+    ]);
+
+    const extraCodeKeys = Object.keys(codeData).filter((k) => !allowedCodeKeys.has(k));
+    const extraStuKeys = Object.keys(currentStudent).filter((k) => !allowedStudentKeys.has(k));
+    const notes: string[] = [];
+    if (extraCodeKeys.length) notes.push(`cExtra=${extraCodeKeys.join(',')}`);
+    if (extraStuKeys.length) notes.push(`sExtra=${extraStuKeys.join(',')}`);
+    if (codeData.id !== cleanCode) notes.push(`cIdDiff=${String(codeData.id)}`);
+    if (codeData.code !== cleanCode) notes.push(`cCodeDiff=${String(codeData.code)}`);
+    if (codeData.active !== true) notes.push(`cAct=${String(codeData.active)}(${typeof codeData.active})`);
+    if (typeof codeData.usedCount !== 'number') notes.push(`cUsedT=${typeof codeData.usedCount}`);
+    if (typeof codeData.maxUses !== 'number') notes.push(`cMaxT=${typeof codeData.maxUses}`);
+    if (typeof codeData.points !== 'number') notes.push(`cPtsT=${typeof codeData.points}`);
+    if (!isValidRuleId(codeData.id, 64)) notes.push(`cId=${String(codeData.id)}`);
+    if (!isValidRuleId(codeData.code, 64)) notes.push(`cCode=${String(codeData.code)}`);
+    if (typeof codeData.points !== 'number' || codeData.points <= 0 || codeData.points > 100000) {
+      notes.push(`cPts=${String(codeData.points)}`);
+    }
+    if (typeof codeData.maxUses !== 'number' || codeData.maxUses <= 0 || codeData.maxUses > 100000) {
+      notes.push(`cMax=${String(codeData.maxUses)}`);
+    }
+    if (
+      typeof currentStudent.points !== 'undefined' &&
+      currentStudent.points !== null &&
+      typeof currentStudent.points !== 'number'
+    ) {
+      notes.push(`sPtsT=${typeof currentStudent.points}`);
+    }
+    if (newBalancePre < 0 || newBalancePre > 10000000) {
+      notes.push(`sBal=${String(newBalancePre)}`);
+    }
+    if (
+      currentStudent.isBlocked !== undefined &&
+      currentStudent.isBlocked !== null &&
+      typeof currentStudent.isBlocked !== 'boolean'
+    ) {
+      notes.push(`sBlkT=${typeof currentStudent.isBlocked}`);
+    }
+    if (
+      currentStudent.blockReason !== undefined &&
+      currentStudent.blockReason !== null &&
+      (typeof currentStudent.blockReason !== 'string' || currentStudent.blockReason.length > 500)
+    ) {
+      notes.push('sBlkRsnBad');
+    }
+    if (
+      codeData.label !== undefined &&
+      codeData.label !== null &&
+      (typeof codeData.label !== 'string' || codeData.label.length > 150)
+    ) {
+      notes.push('cLbl');
+    }
+    if (
+      codeData.createdBy !== undefined &&
+      codeData.createdBy !== null &&
+      (typeof codeData.createdBy !== 'string' || codeData.createdBy.length > 150)
+    ) {
+      notes.push('cBy');
+    }
+    if (typeof codeData.createdAtDate !== 'string' || codeData.createdAtDate.length > 50) {
+      notes.push(`cDate=${typeof codeData.createdAtDate}`);
+    }
+    if (currentStudent.id !== uid || !isValidRuleId(currentStudent.id, 128)) {
+      notes.push('sIdBad');
+    }
+    if (currentStudent.uid !== uid) {
+      notes.push(`sUid=${String(currentStudent.uid)}`);
+    }
+    if (
+      typeof currentStudent.name !== 'string' ||
+      currentStudent.name.length === 0 ||
+      currentStudent.name.length > 200
+    ) {
+      notes.push('sNameBad');
+    }
+    if (
+      currentStudent.email !== undefined &&
+      currentStudent.email !== null &&
+      (typeof currentStudent.email !== 'string' || currentStudent.email.length > 200)
+    ) {
+      notes.push('sEmailBad');
+    }
+    if (currentStudent.role !== 'student' && currentStudent.role !== 'teacher') {
+      notes.push(`sRole=${String(currentStudent.role)}`);
+    }
+    if (
+      currentStudent.grade !== undefined &&
+      currentStudent.grade !== null &&
+      currentStudent.grade !== '' &&
+      !isValidRuleId(currentStudent.grade, 64)
+    ) {
+      notes.push(`sGrade=${String(currentStudent.grade)}`);
+    }
+    if (typeof currentStudent.phone !== 'string' || currentStudent.phone.length > 50) {
+      notes.push(`sPhone=${typeof currentStudent.phone}`);
+    }
+    if (typeof currentStudent.profileCompleted !== 'boolean') {
+      notes.push(`sProf=${typeof currentStudent.profileCompleted}`);
+    }
+    if (isMissingOrEmpty(currentStudent.createdAt)) {
+      notes.push('sNoCreated');
+    }
+    if (
+      currentStudent.parentPhone !== undefined &&
+      currentStudent.parentPhone !== null &&
+      (typeof currentStudent.parentPhone !== 'string' || currentStudent.parentPhone.length > 50)
+    ) {
+      notes.push('sPPhoneBad');
+    }
+    if (
+      currentStudent.governorate !== undefined &&
+      currentStudent.governorate !== null &&
+      (typeof currentStudent.governorate !== 'string' || currentStudent.governorate.length > 150)
+    ) {
+      notes.push('sGovBad');
+    }
+    if (
+      currentStudent.avatarUrl !== undefined &&
+      currentStudent.avatarUrl !== null &&
+      (typeof currentStudent.avatarUrl !== 'string' || currentStudent.avatarUrl.length > 2000)
+    ) {
+      notes.push('sAvBad');
+    }
+    if (
+      currentStudent.score !== undefined &&
+      currentStudent.score !== null &&
+      typeof currentStudent.score !== 'number'
+    ) {
+      notes.push('sScoreBad');
+    }
+    if (!isValidStringList(currentStudent.watchedLectureIds, 500)) notes.push('sWatchBad');
+    if (!isValidStringList(currentStudent.passedQuizIds, 500)) notes.push('sPassBad');
+    if (!isValidStringList(currentStudent.unlockedLectureIds, 500)) notes.push('sUnlLecBad');
+    if (!isValidStringList(currentStudent.unlockedAttachmentIds, 500)) notes.push('sUnlAttBad');
+    if (!isValidStringList(currentStudent.claimedRewardIds, 500)) notes.push('sClaimBad');
+    if (!isValidStringList(nextRedeemedIdsPre, 500)) notes.push('sRedeemIdsBad');
+    if (!isValidStringList(currentStudent.cancelledQuizIds, 200)) notes.push('sCancelBad');
+    if (
+      currentStudent.lastSpendTargetType !== undefined &&
+      currentStudent.lastSpendTargetType !== null &&
+      !['lecture', 'attachment', 'reward'].includes(String(currentStudent.lastSpendTargetType))
+    ) {
+      notes.push(`sSpendT=${String(currentStudent.lastSpendTargetType)}`);
+    }
+    if (
+      currentStudent.lastSpendTargetId !== undefined &&
+      currentStudent.lastSpendTargetId !== null &&
+      (typeof currentStudent.lastSpendTargetId !== 'string' ||
+        currentStudent.lastSpendTargetId.length > 128)
+    ) {
+      notes.push('sSpendIdBad');
+    }
+    if (
+      currentStudent.quizScores !== undefined &&
+      currentStudent.quizScores !== null &&
+      !isPlainObject(currentStudent.quizScores)
+    ) {
+      notes.push('sQuizMapBad');
+    }
+    if (
+      currentStudent.quizViolations !== undefined &&
+      currentStudent.quizViolations !== null &&
+      !isPlainObject(currentStudent.quizViolations)
+    ) {
+      notes.push('sViolMapBad');
+    }
+    if (
+      currentStudent.joinedAt !== undefined &&
+      currentStudent.joinedAt !== null &&
+      (typeof currentStudent.joinedAt !== 'string' || currentStudent.joinedAt.length > 50)
+    ) {
+      notes.push('sJoinBad');
+    }
+    const rawApproval = currentStudent.approvalStatus as unknown;
+    if (rawApproval === null) notes.push('sAppNull');
+    if (rawApproval === '') notes.push('sAppEmpty');
+    if (
+      rawApproval !== undefined &&
+      rawApproval !== null &&
+      rawApproval !== '' &&
+      !['pending', 'approved', 'rejected'].includes(String(rawApproval))
+    ) {
+      notes.push(`sApp=${String(rawApproval)}`);
+    }
+    diagMeta.schemaHint = notes.join(';');
+
+    const safeStudentName =
+      String(currentStudent.name || student.name || 'طالب').trim().slice(0, 200) || 'طالب';
+
+    // Step 1: Create per-student redemption receipt using pure get() rules (no existsAfter/getAfter)
+    if (!receiptExists) {
+      currentStep = 'step1_receipt';
+      await setDoc(redemptionRef, {
+        uid,
+        studentName: safeStudentName,
+        code: cleanCode,
+        points: rewardPoints,
+        usedCountApplied: false,
+        walletCredited: false,
+        redeemedAt: serverTimestamp(),
+      });
+      receiptExists = true;
+      receiptUsedCountApplied = false;
+    }
+
+    // Step 2: Atomically increment code.usedCount and lock receipt.usedCountApplied = true
+    if (!receiptUsedCountApplied) {
+      currentStep = 'step2_incrementCode';
+      await runTransaction(db, async (tx) => {
+        const [txCodeSnap, txRedemptionSnap] = await Promise.all([
+          tx.get(codeRef),
+          tx.get(redemptionRef),
+        ]);
+        if (!txCodeSnap.exists()) {
+          throw new Error('كود الشحن غير صحيح أو غير موجود، تأكد من كتابة الأحرف بشكل سليم.');
+        }
+        const txCodeData = txCodeSnap.data() as RedeemCode & { createdAt?: unknown };
+        if (!txCodeData.active) {
+          throw new Error('هذا الكود متوقف حالياً من قبل الإدارة.');
+        }
+        if (!txRedemptionSnap.exists()) {
+          throw new Error('تعذر التحقق من سجل تفعيل الكود، حاول مرة أخرى.');
+        }
+        const txRedemptionData = txRedemptionSnap.data() as Record<string, any>;
+        if (txRedemptionData.walletCredited === true) {
+          throw new Error('لقد قمت بشحن هذا الكود من قبل في حسابك.');
+        }
+        if (txRedemptionData.usedCountApplied === true) {
+          return;
+        }
+        const txRawUsed = Number(txCodeData.usedCount);
+        const txCurUsed = Number.isFinite(txRawUsed) && txRawUsed >= 0 ? txRawUsed : 0;
+        const txRawMax = Number(txCodeData.maxUses);
+        const txMaxUses = Number.isFinite(txRawMax) && txRawMax >= 1 ? txRawMax : 1;
+        if (txCurUsed >= txMaxUses) {
+          throw new Error('عذراً، تم استهلاك الحد الأقصى لاستخدامات هذا الكود بالكامل.');
+        }
+
+        const codeUpdate: Record<string, any> = {
+          usedCount: txCurUsed + 1,
+          updatedAt: serverTimestamp(),
+        };
+        if (isMissingOrEmpty(txCodeData.createdAt)) {
+          codeUpdate.createdAt = serverTimestamp();
+        }
+        tx.update(codeRef, codeUpdate);
+        tx.update(redemptionRef, { usedCountApplied: true });
+      });
+    }
+
+    // Step 3A: Credit student wallet and append cleanCode to redeemedCodeIds (single-doc write)
+    currentStep = 'step3a_creditStudent';
+    const step3Result = await runTransaction(db, async (tx) => {
+      const [txCodeSnap, txRedemptionSnap, txStudentSnap] = await Promise.all([
         tx.get(codeRef),
         tx.get(redemptionRef),
         tx.get(studentRef),
       ]);
 
-      if (!codeSnap.exists()) {
+      if (!txCodeSnap.exists()) {
         throw new Error('كود الشحن غير صحيح أو غير موجود، تأكد من كتابة الأحرف بشكل سليم.');
       }
-
-      const codeData = codeSnap.data() as RedeemCode & { createdAt?: unknown };
-      diagMeta.codeActive = Boolean(codeData.active);
-      if (!codeData.active) {
-        throw new Error('هذا الكود متوقف حالياً من قبل الإدارة.');
+      if (!txRedemptionSnap.exists()) {
+        throw new Error('تعذر التحقق من سجل تفعيل الكود، حاول مرة أخرى.');
       }
-      const rawUsedCount = Number(codeData.usedCount);
-      const currentUsedCount = Number.isFinite(rawUsedCount) && rawUsedCount >= 0 ? rawUsedCount : 0;
-      const rawMaxUses = Number(codeData.maxUses);
-      const maxUses = Number.isFinite(rawMaxUses) && rawMaxUses >= 1 ? rawMaxUses : 1;
-      if (currentUsedCount >= maxUses) {
-        throw new Error('عذراً، تم استهلاك الحد الأقصى لاستخدامات هذا الكود بالكامل.');
-      }
-      if (redemptionSnap.exists()) {
-        throw new Error('لقد قمت بشحن هذا الكود من قبل في حسابك.');
-      }
-      if (!studentSnap.exists()) {
+      if (!txStudentSnap.exists()) {
         throw new Error('تعذر العثور على ملف الطالب السحابي.');
       }
 
-      const currentStudent = studentSnap.data() as UserProfile & {
+      const txCodeData = txCodeSnap.data() as RedeemCode & { createdAt?: unknown };
+      const txRedemptionData = txRedemptionSnap.data() as Record<string, any>;
+      const txStudent = txStudentSnap.data() as UserProfile & {
         uid?: string;
         createdAt?: unknown;
       };
-      diagMeta.approvalStatus = currentStudent.approvalStatus || 'none';
-      diagMeta.role = currentStudent.role;
 
-      if (currentStudent.isBlocked) {
-        throw new Error('هذا الحساب محظور من الإدارة ولا يمكنه شحن الأكواد.');
+      const step3Notes: string[] = [];
+      if (txCodeData.usedCount < 1 || txCodeData.usedCount > txCodeData.maxUses) {
+        step3Notes.push(`cUsed3=${String(txCodeData.usedCount)}/${String(txCodeData.maxUses)}`);
       }
-      if (currentStudent.approvalStatus === 'rejected') {
-        throw new Error('تم رفض تفعيل هذا الحساب من الإدارة، يرجى التواصل مع الدعم.');
+      if (txRedemptionData.usedCountApplied !== true) {
+        step3Notes.push(`rApp=${String(txRedemptionData.usedCountApplied)}`);
+      }
+      if (txRedemptionData.walletCredited !== false) {
+        step3Notes.push(`rCred=${String(txRedemptionData.walletCredited)}`);
+      }
+      if (step3Notes.length) {
+        diagMeta.schemaHint = [diagMeta.schemaHint, ...step3Notes].filter(Boolean).join(';');
       }
 
-      const rawCodePoints = Number(codeData.points);
-      if (!Number.isFinite(rawCodePoints) || rawCodePoints <= 0) {
+      if (txRedemptionData.walletCredited === true) {
+        throw new Error('لقد قمت بشحن هذا الكود من قبل في حسابك.');
+      }
+
+      const txRewardPoints = Number(txCodeData.points);
+      if (!Number.isFinite(txRewardPoints) || txRewardPoints <= 0) {
         throw new Error('قيمة النقاط المسجلة لهذا الكود غير صالحة، يرجى مراجعة الإدارة.');
       }
-      const rewardPoints = rawCodePoints;
-      const rawCurrentPoints = Number(currentStudent.points);
-      const currentPoints =
-        Number.isFinite(rawCurrentPoints) && rawCurrentPoints >= 0 ? rawCurrentPoints : 0;
-      const newBalance = currentPoints + rewardPoints;
+
+      const existingRedeemedIds = Array.isArray(txStudent.redeemedCodeIds)
+        ? txStudent.redeemedCodeIds.map((x) => String(x))
+        : [];
+      if (existingRedeemedIds.includes(cleanCode)) {
+        throw new Error('لقد قمت بشحن هذا الكود من قبل في حسابك.');
+      }
+      if (existingRedeemedIds.length >= 500) {
+        throw new Error('وصل سجل الأكواد المشحونة للحد الأقصى في حسابك.');
+      }
+      const nextRedeemedCodeIds = [...existingRedeemedIds, cleanCode];
+
+      const txRawPoints = Number(txStudent.points);
+      const txCurPoints = Number.isFinite(txRawPoints) && txRawPoints >= 0 ? txRawPoints : 0;
+      const newBalance = txCurPoints + txRewardPoints;
 
       const historyEntry: PointsHistoryEntry = stripUndefinedDeep({
         id: `pt-${Date.now()}`,
         type: 'redeem',
-        title: codeData.label ? `شحن كود (${codeData.label})` : `شحن كود: ${cleanCode}`,
-        delta: rewardPoints,
+        title: txCodeData.label ? `شحن كود (${txCodeData.label})` : `شحن كود: ${cleanCode}`,
+        delta: txRewardPoints,
         code: cleanCode,
         date: new Date().toISOString().split('T')[0],
       });
-      const existingHistory = Array.isArray(currentStudent.pointsHistory)
-        ? currentStudent.pointsHistory
+      const existingHistory = Array.isArray(txStudent.pointsHistory)
+        ? txStudent.pointsHistory
             .map((entry) => stripUndefinedDeep(entry))
             .filter((entry) => isPlainObject(entry))
         : [];
       const nextHistory = [historyEntry, ...existingHistory].slice(0, 50);
 
-      const safeStudentName =
-        String(currentStudent.name || student.name || 'طالب').trim().slice(0, 200) || 'طالب';
-
-      const codeUpdate: Record<string, any> = {
-        usedCount: currentUsedCount + 1,
-        updatedAt: serverTimestamp(),
-      };
-      if (isMissingOrEmpty(codeData.createdAt)) {
-        codeUpdate.createdAt = serverTimestamp();
-      }
-
       const studentUpdate: Record<string, any> = {
         points: newBalance,
         lastRedeemedCode: cleanCode,
+        redeemedCodeIds: nextRedeemedCodeIds,
         pointsHistory: nextHistory,
         updatedAt: serverTimestamp(),
       };
-      if (currentStudent.uid !== uid) {
+      if (txStudent.uid !== uid) {
         studentUpdate.uid = uid;
       }
-      if (typeof currentStudent.phone !== 'string') {
+      if (typeof txStudent.phone !== 'string') {
         studentUpdate.phone = String(student.phone || '').slice(0, 50);
       }
-      if (typeof currentStudent.profileCompleted !== 'boolean') {
+      if (typeof txStudent.profileCompleted !== 'boolean') {
         studentUpdate.profileCompleted = Boolean(student.profileCompleted);
       }
-      if (isMissingOrEmpty(currentStudent.createdAt)) {
+      if (isMissingOrEmpty(txStudent.createdAt)) {
         studentUpdate.createdAt = serverTimestamp();
       }
 
-      const allowedCodeKeys = new Set([
-        'id',
-        'code',
-        'points',
-        'maxUses',
-        'usedCount',
-        'active',
-        'label',
-        'createdBy',
-        'createdAtDate',
-        'createdAt',
-        'updatedAt',
-      ]);
-      const allowedStudentKeys = new Set([
-        'id',
-        'uid',
-        'name',
-        'email',
-        'role',
-        'grade',
-        'phone',
-        'parentPhone',
-        'governorate',
-        'avatarUrl',
-        'score',
-        'profileCompleted',
-        'watchedLectureIds',
-        'passedQuizIds',
-        'quizScores',
-        'joinedAt',
-        'points',
-        'unlockedLectureIds',
-        'unlockedAttachmentIds',
-        'claimedRewardIds',
-        'pointsHistory',
-        'lastRedeemedCode',
-        'lastSpendTargetType',
-        'lastSpendTargetId',
-        'isBlocked',
-        'blockReason',
-        'approvalStatus',
-        'cancelledQuizIds',
-        'quizViolations',
-        'createdAt',
-        'updatedAt',
-      ]);
-      const nextCodeView: Record<string, any> = { ...codeData, ...codeUpdate };
-      const nextStudentView: Record<string, any> = { ...currentStudent, ...studentUpdate };
-      const extraCodeKeys = Object.keys(nextCodeView).filter((k) => !allowedCodeKeys.has(k));
-      const extraStuKeys = Object.keys(nextStudentView).filter((k) => !allowedStudentKeys.has(k));
-      const notes: string[] = [];
-      if (extraCodeKeys.length) notes.push(`cExtra=${extraCodeKeys.join(',')}`);
-      if (extraStuKeys.length) notes.push(`sExtra=${extraStuKeys.join(',')}`);
-      if (!isValidRuleId(nextCodeView.id, 64)) notes.push(`cId=${String(nextCodeView.id)}`);
-      if (!isValidRuleId(nextCodeView.code, 64)) notes.push(`cCode=${String(nextCodeView.code)}`);
-      if (
-        typeof nextCodeView.points !== 'number' ||
-        nextCodeView.points <= 0 ||
-        nextCodeView.points > 100000
-      ) {
-        notes.push(`cPts=${String(nextCodeView.points)}`);
-      }
-      if (
-        typeof nextCodeView.maxUses !== 'number' ||
-        nextCodeView.maxUses <= 0 ||
-        nextCodeView.maxUses > 100000
-      ) {
-        notes.push(`cMax=${String(nextCodeView.maxUses)}`);
-      }
-      if (
-        typeof nextCodeView.usedCount !== 'number' ||
-        nextCodeView.usedCount < 0 ||
-        nextCodeView.usedCount > nextCodeView.maxUses
-      ) {
-        notes.push(`cUsed=${String(nextCodeView.usedCount)}/${String(nextCodeView.maxUses)}`);
-      }
-      if (
-        nextCodeView.label !== undefined &&
-        nextCodeView.label !== null &&
-        (typeof nextCodeView.label !== 'string' || nextCodeView.label.length > 150)
-      ) {
-        notes.push('cLbl');
-      }
-      if (
-        nextCodeView.createdBy !== undefined &&
-        nextCodeView.createdBy !== null &&
-        (typeof nextCodeView.createdBy !== 'string' || nextCodeView.createdBy.length > 150)
-      ) {
-        notes.push('cBy');
-      }
-      if (typeof nextCodeView.createdAtDate !== 'string' || nextCodeView.createdAtDate.length > 50) {
-        notes.push(`cDate=${typeof nextCodeView.createdAtDate}`);
-      }
-      if (nextStudentView.id !== uid || !isValidRuleId(nextStudentView.id, 128)) {
-        notes.push('sIdBad');
-      }
-      if (nextStudentView.uid !== uid) {
-        notes.push('sUidBad');
-      }
-      if (
-        typeof nextStudentView.name !== 'string' ||
-        nextStudentView.name.length === 0 ||
-        nextStudentView.name.length > 200
-      ) {
-        notes.push('sNameBad');
-      }
-      if (
-        nextStudentView.email !== undefined &&
-        nextStudentView.email !== null &&
-        (typeof nextStudentView.email !== 'string' || nextStudentView.email.length > 200)
-      ) {
-        notes.push('sEmailBad');
-      }
-      if (nextStudentView.role !== 'student' && nextStudentView.role !== 'teacher') {
-        notes.push(`sRole=${String(nextStudentView.role)}`);
-      }
-      if (
-        nextStudentView.grade !== undefined &&
-        nextStudentView.grade !== null &&
-        nextStudentView.grade !== '' &&
-        !isValidRuleId(nextStudentView.grade, 64)
-      ) {
-        notes.push(`sGrade=${String(nextStudentView.grade)}`);
-      }
-      if (typeof nextStudentView.phone !== 'string' || nextStudentView.phone.length > 50) {
-        notes.push('sPhoneBad');
-      }
-      if (
-        nextStudentView.parentPhone !== undefined &&
-        nextStudentView.parentPhone !== null &&
-        (typeof nextStudentView.parentPhone !== 'string' || nextStudentView.parentPhone.length > 50)
-      ) {
-        notes.push('sPPhoneBad');
-      }
-      if (
-        nextStudentView.governorate !== undefined &&
-        nextStudentView.governorate !== null &&
-        (typeof nextStudentView.governorate !== 'string' ||
-          nextStudentView.governorate.length > 150)
-      ) {
-        notes.push('sGovBad');
-      }
-      if (
-        nextStudentView.avatarUrl !== undefined &&
-        nextStudentView.avatarUrl !== null &&
-        (typeof nextStudentView.avatarUrl !== 'string' || nextStudentView.avatarUrl.length > 2000)
-      ) {
-        notes.push('sAvBad');
-      }
-      if (
-        nextStudentView.score !== undefined &&
-        nextStudentView.score !== null &&
-        typeof nextStudentView.score !== 'number'
-      ) {
-        notes.push('sScoreBad');
-      }
-      if (typeof nextStudentView.profileCompleted !== 'boolean') {
-        notes.push('sProfBad');
-      }
-      if (!isValidStringList(nextStudentView.watchedLectureIds, 500)) notes.push('sWatchBad');
-      if (!isValidStringList(nextStudentView.passedQuizIds, 500)) notes.push('sPassBad');
-      if (!isValidStringList(nextStudentView.unlockedLectureIds, 500)) notes.push('sUnlLecBad');
-      if (!isValidStringList(nextStudentView.unlockedAttachmentIds, 500)) notes.push('sUnlAttBad');
-      if (!isValidStringList(nextStudentView.claimedRewardIds, 500)) notes.push('sClaimBad');
-      if (!isValidStringList(nextStudentView.cancelledQuizIds, 200)) notes.push('sCancelBad');
-      if (
-        nextStudentView.quizScores !== undefined &&
-        nextStudentView.quizScores !== null &&
-        !isPlainObject(nextStudentView.quizScores)
-      ) {
-        notes.push('sQuizMapBad');
-      }
-      if (
-        nextStudentView.quizViolations !== undefined &&
-        nextStudentView.quizViolations !== null &&
-        !isPlainObject(nextStudentView.quizViolations)
-      ) {
-        notes.push('sViolMapBad');
-      }
-      if (
-        nextStudentView.joinedAt !== undefined &&
-        nextStudentView.joinedAt !== null &&
-        (typeof nextStudentView.joinedAt !== 'string' || nextStudentView.joinedAt.length > 50)
-      ) {
-        notes.push('sJoinBad');
-      }
-      if (
-        nextStudentView.lastSpendTargetType !== undefined &&
-        nextStudentView.lastSpendTargetType !== null &&
-        !['lecture', 'attachment', 'reward'].includes(String(nextStudentView.lastSpendTargetType))
-      ) {
-        notes.push('sSpendTypeBad');
-      }
-      if (
-        nextStudentView.lastSpendTargetId !== undefined &&
-        nextStudentView.lastSpendTargetId !== null &&
-        (typeof nextStudentView.lastSpendTargetId !== 'string' ||
-          nextStudentView.lastSpendTargetId.length > 128)
-      ) {
-        notes.push('sSpendIdBad');
-      }
-      const rawApproval = currentStudent.approvalStatus as unknown;
-      if (rawApproval === null) notes.push('sAppNull');
-      if (rawApproval === '') notes.push('sAppEmpty');
-      if (
-        rawApproval !== undefined &&
-        rawApproval !== null &&
-        rawApproval !== '' &&
-        !['pending', 'approved', 'rejected'].includes(String(rawApproval))
-      ) {
-        notes.push(`sApp=${String(rawApproval)}`);
-      }
-      diagMeta.schemaHint = notes.join(';');
-
-      currentStep = 'txCommit';
-      tx.set(redemptionRef, {
-        uid,
-        studentName: safeStudentName,
-        code: cleanCode,
-        points: rewardPoints,
-        redeemedAt: serverTimestamp(),
-      });
-
-      tx.update(codeRef, codeUpdate);
       tx.update(studentRef, studentUpdate);
 
       return {
-        pointsAdded: rewardPoints,
+        pointsAdded: txRewardPoints,
         newBalance,
         code: cleanCode,
         updatedStudent: {
-          ...currentStudent,
+          ...txStudent,
           id: uid,
           points: newBalance,
+          lastRedeemedCode: cleanCode,
+          redeemedCodeIds: nextRedeemedCodeIds,
           pointsHistory: nextHistory,
         },
       };
     });
+
+    // Step 3B: Lock receipt as walletCredited = true
+    currentStep = 'step3b_lockReceipt';
+    await updateDoc(redemptionRef, { walletCredited: true }).catch((lockErr) => {
+      console.warn('Receipt lock skipped (student wallet already credited):', lockErr?.message || lockErr);
+    });
+
+    return step3Result;
   };
 
   try {
@@ -2096,9 +2372,14 @@ export async function redeemCodeForStudent(
       } catch (retryErr: any) {
         const retryDetails = extractFirestoreErrorDetails(retryErr);
         if (retryDetails.isPermissionDenied || retryDetails.isUnauthenticated) {
+          const extra = diagMeta.schemaHint ? ` | ${diagMeta.schemaHint}` : '';
+          const diagContext = `[${currentStep} | ${diagMeta.role || student.role} | ${diagMeta.approvalStatus || 'unknown'}${extra}]`;
           try {
+            const enrichedErr = new Error(
+              `${retryDetails.rawMessage || 'Missing or insufficient permissions.'} ${diagContext}`
+            );
             handleFirestoreError(
-              retryErr,
+              enrichedErr,
               OperationType.WRITE,
               `redeemCodes/${cleanCode}/redemptions/${fbUser.uid}`
             );
@@ -2109,9 +2390,8 @@ export async function redeemCodeForStudent(
               'حسابك لا يزال بانتظار موافقة الإدارة في السحابة قبل التمكن من شحن الأكواد.'
             );
           }
-          const extra = diagMeta.schemaHint ? ` | ${diagMeta.schemaHint}` : '';
           throw new Error(
-            `تعذر شحن الكود بسبب صلاحيات الحساب السحابية. تأكد من موافقة الإدارة على حسابك أو أعد تسجيل الدخول ثم حاول مرة أخرى. [${currentStep} | ${diagMeta.role || student.role} | ${diagMeta.approvalStatus || 'unknown'}${extra}]`
+            `تعذر شحن الكود بسبب صلاحيات الحساب السحابية. تأكد من موافقة الإدارة على حسابك أو أعد تسجيل الدخول ثم حاول مرة أخرى. ${diagContext}`
           );
         }
         throw retryErr;

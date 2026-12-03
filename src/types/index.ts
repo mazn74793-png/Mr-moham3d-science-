@@ -125,6 +125,10 @@ export interface UserProfile {
   unlockedAttachmentIds?: string[];
   claimedRewardIds?: string[];
   pointsHistory?: PointsHistoryEntry[];
+  lastRedeemedCode?: string;
+  redeemedCodeIds?: string[];
+  lastSpendTargetType?: 'lecture' | 'attachment' | 'reward';
+  lastSpendTargetId?: string;
   isBlocked?: boolean;
   blockReason?: string;
   approvalStatus?: 'pending' | 'approved' | 'rejected';
