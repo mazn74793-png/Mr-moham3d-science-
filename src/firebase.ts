@@ -1415,7 +1415,10 @@ export async function getStudentFromCloud(
 // ==========================================
 
 export function normalizeRedeemCodeInput(raw: string): string {
-  return raw
+  const asciiDigits = String(raw || '')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+  return asciiDigits
     .trim()
     .toUpperCase()
     .replace(/\s+/g, '-')
@@ -1608,6 +1611,16 @@ export async function deletePointRewardFromCloud(rewardId: string): Promise<void
   }
 }
 
+const STUDENT_SCHEMA_KEY_SET = new Set([
+  'id', 'uid', 'name', 'email', 'role', 'grade', 'phone', 'parentPhone',
+  'governorate', 'avatarUrl', 'score', 'profileCompleted', 'watchedLectureIds',
+  'passedQuizIds', 'quizScores', 'joinedAt', 'points', 'unlockedLectureIds',
+  'unlockedAttachmentIds', 'claimedRewardIds', 'pointsHistory',
+  'lastRedeemedCode', 'redeemedCodeIds', 'lastSpendTargetType', 'lastSpendTargetId',
+  'isBlocked', 'blockReason', 'approvalStatus', 'cancelledQuizIds', 'quizViolations',
+  'createdAt', 'updatedAt',
+]);
+
 async function ensureStudentCloudDocExists(student: UserProfile): Promise<string> {
   const fbUser = auth.currentUser;
   if (!fbUser) {
@@ -1642,8 +1655,10 @@ async function ensureStudentCloudDocExists(student: UserProfile): Promise<string
   } else if (isTeacherPreview) {
     const existingData = snap.data() as Record<string, any>;
     const hasNullField = Object.values(existingData).some((v) => v === null);
+    const hasUnknownKey = Object.keys(existingData).some((k) => !STUDENT_SCHEMA_KEY_SET.has(k));
     if (
       hasNullField ||
+      hasUnknownKey ||
       !existingData.createdAt ||
       existingData.approvalStatus !== 'approved' ||
       existingData.role !== 'student'
@@ -1664,6 +1679,7 @@ async function ensureStudentCloudDocExists(student: UserProfile): Promise<string
     }
   } else {
     const existingData = snap.data() as Record<string, any>;
+    const hasUnknownKey = Object.keys(existingData).some((k) => !STUDENT_SCHEMA_KEY_SET.has(k));
     const repair1A: Record<string, any> = {};
     if (existingData.uid !== uid) {
       repair1A.uid = uid;
@@ -1786,7 +1802,24 @@ async function ensureStudentCloudDocExists(student: UserProfile): Promise<string
       }
     }
 
-    if (Object.keys(repair1A).length > 0) {
+    if (hasUnknownKey) {
+      const scrubbedDoc: Record<string, any> = {};
+      for (const [k, v] of Object.entries(existingData)) {
+        if (STUDENT_SCHEMA_KEY_SET.has(k)) {
+          scrubbedDoc[k] = v;
+        }
+      }
+      Object.assign(scrubbedDoc, repair1A);
+      scrubbedDoc.id = uid;
+      scrubbedDoc.uid = uid;
+      if (!scrubbedDoc.createdAt) {
+        scrubbedDoc.createdAt = serverTimestamp();
+      }
+      scrubbedDoc.updatedAt = serverTimestamp();
+      await setDoc(studentRef, scrubbedDoc).catch((repairErr) => {
+        console.warn('Student pre-redeem schema scrub skipped:', repairErr?.message || repairErr);
+      });
+    } else if (Object.keys(repair1A).length > 0) {
       repair1A.updatedAt = serverTimestamp();
       await updateDoc(studentRef, repair1A).catch((repairErr) => {
         console.warn('Student pre-redeem repair skipped:', repairErr?.message || repairErr);
@@ -1815,14 +1848,16 @@ export async function redeemCodeForStudent(
     throw new Error('يرجى تسجيل الدخول أولاً لتفعيل الأكواد واستخدام محفظة النقاط بأمان.');
   }
 
-  let currentStep:
-    | 'ensureStudent'
-    | 'preRead'
-    | 'step1_claim'
-    | 'step2_incrementCode'
-    | 'step3a_creditStudent'
-    | 'step3b_lockClaim' = 'ensureStudent';
-  let diagMeta: {
+  const stepState: {
+    step:
+      | 'ensureStudent'
+      | 'preRead'
+      | 'step1_claim'
+      | 'step2_incrementCode'
+      | 'step3a_creditStudent'
+      | 'step3b_lockClaim';
+  } = { step: 'ensureStudent' };
+  const diagMeta: {
     approvalStatus?: string;
     role?: string;
     codeActive?: boolean;
@@ -1844,13 +1879,13 @@ export async function redeemCodeForStudent(
     code: string;
     updatedStudent: UserProfile;
   }> => {
-    currentStep = 'ensureStudent';
+    stepState.step = 'ensureStudent';
     const uid = await ensureStudentCloudDocExists(student);
     const voucherRef = doc(db, 'voucherCodes', cleanCode);
     const claimRef = doc(db, 'voucherCodes', cleanCode, 'claims', uid);
     const studentRef = doc(db, 'students', uid);
 
-    currentStep = 'preRead';
+    stepState.step = 'preRead';
     const [voucherSnap, claimSnap, studentSnap] = await Promise.all([
       getServerOrCacheDoc(voucherRef),
       getServerOrCacheDoc(claimRef),
@@ -1927,7 +1962,7 @@ export async function redeemCodeForStudent(
 
     // Step 1: Create unique per-student voucher claim receipt
     if (!claimExists) {
-      currentStep = 'step1_claim';
+      stepState.step = 'step1_claim';
       await setDoc(claimRef, {
         uid,
         studentName: safeStudentName,
@@ -1943,7 +1978,7 @@ export async function redeemCodeForStudent(
 
     // Step 2: Atomically increment voucherCodes.usedCount and mark claim.usedCountApplied = true
     if (!claimUsedCountApplied) {
-      currentStep = 'step2_incrementCode';
+      stepState.step = 'step2_incrementCode';
       await runTransaction(db, async (tx) => {
         const [txVoucherSnap, txClaimSnap] = await Promise.all([
           tx.get(voucherRef),
@@ -1987,7 +2022,7 @@ export async function redeemCodeForStudent(
     }
 
     // Step 3A: Credit student wallet and record cleanCode in redeemedCodeIds
-    currentStep = 'step3a_creditStudent';
+    stepState.step = 'step3a_creditStudent';
     const step3Result = await runTransaction(db, async (tx) => {
       const [txVoucherSnap, txClaimSnap, txStudentSnap] = await Promise.all([
         tx.get(voucherRef),
@@ -2089,7 +2124,7 @@ export async function redeemCodeForStudent(
     });
 
     // Step 3B: Mark voucher claim receipt as walletCredited = true
-    currentStep = 'step3b_lockClaim';
+    stepState.step = 'step3b_lockClaim';
     await updateDoc(claimRef, { walletCredited: true }).catch((lockErr) => {
       console.warn('Voucher claim lock skipped:', lockErr?.message || lockErr);
     });
@@ -2111,16 +2146,19 @@ export async function redeemCodeForStudent(
       } catch (retryErr: any) {
         const retryDetails = extractFirestoreErrorDetails(retryErr);
         if (retryDetails.isPermissionDenied || retryDetails.isUnauthenticated) {
+          const currentStep = stepState.step;
+          const failingPath =
+            currentStep === 'step3a_creditStudent'
+              ? `students/${fbUser.uid}`
+              : currentStep === 'step2_incrementCode'
+                ? `voucherCodes/${cleanCode}`
+                : `voucherCodes/${cleanCode}/claims/${fbUser.uid}`;
           const diagContext = `[${currentStep} | ${diagMeta.role || student.role} | ${diagMeta.approvalStatus || 'unknown'}]`;
           try {
             const enrichedErr = new Error(
               `${retryDetails.rawMessage || 'Missing or insufficient permissions.'} ${diagContext}`
             );
-            handleFirestoreError(
-              enrichedErr,
-              OperationType.WRITE,
-              `voucherCodes/${cleanCode}/claims/${fbUser.uid}`
-            );
+            handleFirestoreError(enrichedErr, OperationType.WRITE, failingPath);
           } catch {}
 
           if (diagMeta.approvalStatus === 'pending') {
@@ -2129,7 +2167,7 @@ export async function redeemCodeForStudent(
             );
           }
           throw new Error(
-            'تعذر تفعيل الكود بسبب صلاحيات الحساب السحابية. تأكد من موافقة الإدارة على حسابك أو أعد تسجيل الدخول ثم حاول مرة أخرى.'
+            `تعذر تفعيل الكود بسبب صلاحيات الحساب السحابية. تأكد من موافقة الإدارة على حسابك أو أعد تسجيل الدخول ثم حاول مرة أخرى. [${currentStep}]`
           );
         }
         throw retryErr;

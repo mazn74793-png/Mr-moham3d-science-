@@ -121,6 +121,16 @@ export const PointsWalletTab: React.FC<PointsWalletTabProps> = ({
     subtitle: string;
   } | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [formFeedback, setFormFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const normalizeCodeInputUi = (val: string) =>
+    val
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+      .toUpperCase();
 
   const pointsBalance = Number(currentUser.points) || 0;
   const rank = getChemistryRank(pointsBalance);
@@ -143,30 +153,33 @@ export const PointsWalletTab: React.FC<PointsWalletTabProps> = ({
     }, 5000);
   };
 
-  const handleRedeemSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!codeInput.trim() || redeeming) return;
+  const handleRedeemSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const trimmed = normalizeCodeInputUi(codeInput).trim();
+    if (!trimmed || redeeming) return;
     setErrorBanner(null);
     setCelebrationBanner(null);
+    setFormFeedback(null);
     setRedeeming(true);
     try {
-      const res = await onRedeemCode(codeInput);
+      const res = await onRedeemCode(trimmed);
       setCodeInput('');
-      showCelebration(
-        isEn
-          ? `Added +${res.pointsAdded} Points to your balance!`
-          : `تمت إضافة +${res.pointsAdded} نقطة إلى رصيدك بنجاح!`,
-        isEn
-          ? `Code (${res.code}) redeemed instantly — New balance: ${res.newBalance} Pts.`
-          : `كود الشحن (${res.code}) اتفعل فوراً — رصيدك الحالي الآن ${res.newBalance} نقطة.`
-      );
+      const successTitle = isEn
+        ? `Added +${res.pointsAdded} Points to your balance!`
+        : `تمت إضافة +${res.pointsAdded} نقطة إلى رصيدك بنجاح!`;
+      const successSubtitle = isEn
+        ? `Code (${res.code}) redeemed instantly — New balance: ${res.newBalance} Pts.`
+        : `كود الشحن (${res.code}) اتفعل فوراً — رصيدك الحالي الآن ${res.newBalance} نقطة.`;
+      setFormFeedback({ type: 'success', text: successSubtitle });
+      showCelebration(successTitle, successSubtitle);
     } catch (err: any) {
-      setErrorBanner(
+      const msg =
         err?.message ||
-          (isEn
-            ? 'Could not redeem code. Verify the code and try again.'
-            : 'تعذر تفعيل الكود، تأكد من صحته وحاول مرة أخرى.')
-      );
+        (isEn
+          ? 'Could not redeem code. Verify the code and try again.'
+          : 'تعذر تفعيل الكود، تأكد من صحته وحاول مرة أخرى.');
+      setFormFeedback({ type: 'error', text: msg });
+      setErrorBanner(msg);
     } finally {
       setRedeeming(false);
     }
@@ -355,6 +368,7 @@ export const PointsWalletTab: React.FC<PointsWalletTabProps> = ({
         {/* Redeem Code Box */}
         <form
           onSubmit={handleRedeemSubmit}
+          noValidate
           className="lg:col-span-5 rounded-3xl p-6 sm:p-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between gap-4"
         >
           <div className="space-y-1.5">
@@ -373,11 +387,33 @@ export const PointsWalletTab: React.FC<PointsWalletTabProps> = ({
             <input
               type="text"
               value={codeInput}
-              onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
+              onChange={(e) => {
+                setCodeInput(normalizeCodeInputUi(e.target.value));
+                if (formFeedback) setFormFeedback(null);
+              }}
               placeholder={isEn ? 'e.g. MM-CHEM-2026' : 'مثال: MM-CHEM-2026'}
               dir="ltr"
+              autoComplete="off"
+              spellCheck={false}
               className="w-full min-h-[48px] px-4 py-3 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-center font-mono text-base font-bold tracking-widest text-slate-900 dark:text-white uppercase focus:outline-none focus:border-teal-500"
             />
+            {formFeedback && (
+              <div
+                role={formFeedback.type === 'error' ? 'alert' : 'status'}
+                className={`p-3 rounded-xl border text-xs font-bold flex items-start gap-2 leading-relaxed ${
+                  formFeedback.type === 'error'
+                    ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                    : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                }`}
+              >
+                {formFeedback.type === 'error' ? (
+                  <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                )}
+                <span>{formFeedback.text}</span>
+              </div>
+            )}
             <button
               type="submit"
               disabled={redeeming || !codeInput.trim()}

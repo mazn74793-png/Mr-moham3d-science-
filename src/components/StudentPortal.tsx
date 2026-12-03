@@ -1697,6 +1697,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                               {/* Inline Quick Redeem Code Form */}
                               <form
+                                noValidate
                                 onSubmit={async (e) => {
                                   e.preventDefault();
                                   if (!onRedeemCode || !inlineCodeInput.trim() || inlineBusy) return;
@@ -1730,9 +1731,18 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                 <input
                                   type="text"
                                   value={inlineCodeInput}
-                                  onChange={(e) => setInlineCodeInput(e.target.value.toUpperCase())}
+                                  onChange={(e) =>
+                                    setInlineCodeInput(
+                                      e.target.value
+                                        .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+                                        .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+                                        .toUpperCase()
+                                    )
+                                  }
                                   placeholder={lang === 'en' ? 'Have a redeem code?' : 'معاك كود شحن؟ اكتبه هنا'}
                                   dir="ltr"
+                                  autoComplete="off"
+                                  spellCheck={false}
                                   className="flex-1 min-h-[42px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs font-bold uppercase text-center"
                                 />
                                 <button

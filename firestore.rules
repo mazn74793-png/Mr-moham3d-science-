@@ -252,17 +252,27 @@ service cloud.firestore {
         (data.questions.size() == 0 || data.questions[0] is map);
     }
 
+    function studentSchemaKeys() {
+      return [
+        'id', 'uid', 'name', 'email', 'role', 'grade', 'phone', 'parentPhone',
+        'governorate', 'avatarUrl', 'score', 'profileCompleted', 'watchedLectureIds',
+        'passedQuizIds', 'quizScores', 'joinedAt', 'points', 'unlockedLectureIds',
+        'unlockedAttachmentIds', 'claimedRewardIds', 'pointsHistory',
+        'lastRedeemedCode', 'redeemedCodeIds', 'lastSpendTargetType', 'lastSpendTargetId',
+        'isBlocked', 'blockReason', 'approvalStatus', 'cancelledQuizIds', 'quizViolations',
+        'createdAt', 'updatedAt'
+      ];
+    }
+
+    function isAllowedStudentDiff(allowedModifiedKeys) {
+      return incoming().diff(existing()).addedKeys().hasOnly(allowedModifiedKeys) &&
+        incoming().diff(existing()).changedKeys().hasOnly(allowedModifiedKeys) &&
+        incoming().diff(existing()).removedKeys().intersection(studentSchemaKeys()).size() == 0;
+    }
+
     function isValidStudent(data) {
       return data.keys().hasAll(['id', 'uid', 'name', 'role', 'phone', 'profileCompleted', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly([
-          'id', 'uid', 'name', 'email', 'role', 'grade', 'phone', 'parentPhone',
-          'governorate', 'avatarUrl', 'score', 'profileCompleted', 'watchedLectureIds',
-          'passedQuizIds', 'quizScores', 'joinedAt', 'points', 'unlockedLectureIds',
-          'unlockedAttachmentIds', 'claimedRewardIds', 'pointsHistory',
-          'lastRedeemedCode', 'redeemedCodeIds', 'lastSpendTargetType', 'lastSpendTargetId',
-          'isBlocked', 'blockReason', 'approvalStatus', 'cancelledQuizIds', 'quizViolations',
-          'createdAt', 'updatedAt'
-        ]) &&
+        data.keys().hasOnly(studentSchemaKeys()) &&
         isValidId(data.id) &&
         data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
         data.name is string && data.name.size() > 0 && data.name.size() <= 200 &&
@@ -345,17 +355,17 @@ service cloud.firestore {
         claimDoc.points <= 100000 &&
         'points' in incomingData &&
         (
-          ((!('points' in existingData) || existingData.points == null) && incomingData.points == claimDoc.points) ||
+          ((!('points' in existingData) || existingData.points == null || !(existingData.points is number)) && incomingData.points == claimDoc.points) ||
           ('points' in existingData && existingData.points is number && incomingData.points == existingData.points + claimDoc.points)
         );
     }
 
-    function isValidStudentVoucherCreditForId(codeId, incomingData, existingData) {
-      return exists(/databases/$(database)/documents/voucherCodes/$(codeId)/claims/$(request.auth.uid)) &&
+    function isValidStudentVoucherCredit(incomingData, existingData) {
+      return exists(/databases/$(database)/documents/voucherCodes/$(request.resource.data.lastRedeemedCode)/claims/$(request.auth.uid)) &&
         isValidVoucherClaimForStudentCredit(
           incomingData,
           existingData,
-          get(/databases/$(database)/documents/voucherCodes/$(codeId)/claims/$(request.auth.uid)).data
+          get(/databases/$(database)/documents/voucherCodes/$(request.resource.data.lastRedeemedCode)/claims/$(request.auth.uid)).data
         );
     }
 
@@ -615,13 +625,13 @@ service cloud.firestore {
           (!('isBlocked' in existing()) || existing().isBlocked != true) &&
           (
             // Action 1A: Onboarding / Basic Contact Profile Update (permitted even while awaiting approval)
-            incoming().diff(existing()).affectedKeys().hasOnly([
+            isAllowedStudentDiff([
               'uid', 'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
               'avatarUrl', 'profileCompleted', 'joinedAt', 'createdAt', 'updatedAt'
             ]) ||
             // Action 1A-Auto: Onboarding / Auto-Approval when admin disabled student approval gate
             (
-              incoming().diff(existing()).affectedKeys().hasOnly([
+              isAllowedStudentDiff([
                 'uid', 'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
                 'avatarUrl', 'profileCompleted', 'approvalStatus', 'joinedAt', 'createdAt', 'updatedAt'
               ]) &&
@@ -635,7 +645,7 @@ service cloud.firestore {
               isStudentEligibleForActiveAccess() &&
               (
                 // Action 1B: Academic Progress / Quiz Results / Anti-Cheat Exam Lock Update
-                incoming().diff(existing()).affectedKeys().hasOnly([
+                isAllowedStudentDiff([
                   'uid', 'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
                   'avatarUrl', 'score', 'profileCompleted', 'watchedLectureIds',
                   'passedQuizIds', 'quizScores', 'cancelledQuizIds', 'quizViolations',
@@ -643,7 +653,7 @@ service cloud.firestore {
                 ]) ||
                 // Action 2: Redeem Code Verified Credit
                 (
-                  incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'phone', 'profileCompleted', 'points', 'lastRedeemedCode', 'redeemedCodeIds', 'pointsHistory', 'createdAt', 'updatedAt']) &&
+                  isAllowedStudentDiff(['uid', 'phone', 'profileCompleted', 'points', 'lastRedeemedCode', 'redeemedCodeIds', 'pointsHistory', 'createdAt', 'updatedAt']) &&
                   (!('phone' in existing()) || existing().phone == null || !(existing().phone is string) || incoming().phone == existing().phone) &&
                   (!('profileCompleted' in existing()) || existing().profileCompleted == null || !(existing().profileCompleted is bool) || incoming().profileCompleted == existing().profileCompleted) &&
                   'lastRedeemedCode' in incoming() &&
@@ -654,7 +664,7 @@ service cloud.firestore {
                   incoming().redeemedCodeIds.size() <= 500 &&
                   incoming().lastRedeemedCode in incoming().redeemedCodeIds &&
                   (
-                    ((!('redeemedCodeIds' in existing()) || existing().redeemedCodeIds == null) && incoming().redeemedCodeIds.size() == 1) ||
+                    ((!('redeemedCodeIds' in existing()) || existing().redeemedCodeIds == null || !(existing().redeemedCodeIds is list)) && incoming().redeemedCodeIds.size() == 1) ||
                     (
                       'redeemedCodeIds' in existing() &&
                       existing().redeemedCodeIds is list &&
@@ -663,15 +673,11 @@ service cloud.firestore {
                       incoming().redeemedCodeIds.hasAll(existing().redeemedCodeIds)
                     )
                   ) &&
-                  isValidStudentVoucherCreditForId(
-                    request.resource.data.lastRedeemedCode,
-                    incoming(),
-                    existing()
-                  )
+                  isValidStudentVoucherCredit(incoming(), existing())
                 ) ||
                 // Action 3: Spend Points to Unlock Lecture, Handout, or Reward
                 (
-                  incoming().diff(existing()).affectedKeys().hasOnly([
+                  isAllowedStudentDiff([
                     'points', 'unlockedLectureIds', 'unlockedAttachmentIds', 'claimedRewardIds',
                     'pointsHistory', 'lastSpendTargetType', 'lastSpendTargetId', 'createdAt', 'updatedAt'
                   ]) &&

@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { AttachmentFile, Lecture, PointReward, RedeemCode } from '../../types';
 import { GradeItem, getGradeDisplayName } from '../../types/siteConfig';
-import { getLastCloudWriteError } from '../../firebase';
+import { getLastCloudWriteError, normalizeRedeemCodeInput } from '../../firebase';
 
 interface PointsCodesTabProps {
   redeemCodes: RedeemCode[];
@@ -100,7 +100,7 @@ export const PointsCodesTab: React.FC<PointsCodesTabProps> = ({
     setSavingCode(true);
     try {
       if (genMode === 'single') {
-        const clean = customCode.trim().toUpperCase().replace(/\s+/g, '-').replace(/[^A-Z0-9_\-]/g, '');
+        const clean = normalizeRedeemCodeInput(customCode);
         if (!clean || clean.length < 3) {
           showToast('error', 'أدخل كود مكون من 3 أحرف أو أرقام إنجليزية على الأقل.');
           return;

@@ -1968,61 +1968,94 @@ export default function App() {
     if (!currentUser) {
       throw new Error(lang === 'en' ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.');
     }
-    const result = await redeemCodeForStudent(rawCode, currentUser);
-    syncUpdatedStudentLocally(result.updatedStudent);
-    showNotice(
-      'success',
-      lang === 'en'
-        ? `Added +${result.pointsAdded} points to your wallet!`
-        : `تمت إضافة +${result.pointsAdded} نقطة إلى رصيدك!`
-    );
-    return {
-      pointsAdded: result.pointsAdded,
-      newBalance: result.newBalance,
-      code: result.code,
-    };
+    try {
+      const result = await redeemCodeForStudent(rawCode, currentUser);
+      syncUpdatedStudentLocally(result.updatedStudent);
+      showNotice(
+        'success',
+        lang === 'en'
+          ? `Added +${result.pointsAdded} points to your wallet!`
+          : `تمت إضافة +${result.pointsAdded} نقطة إلى رصيدك!`
+      );
+      return {
+        pointsAdded: result.pointsAdded,
+        newBalance: result.newBalance,
+        code: result.code,
+      };
+    } catch (err: any) {
+      showNotice(
+        'error',
+        err?.message ||
+          (lang === 'en' ? 'Could not redeem code.' : 'تعذر تفعيل الكود، تأكد من صحته وحاول مرة أخرى.')
+      );
+      throw err;
+    }
   };
 
   const handleStudentUnlockLecture = async (lecture: Lecture) => {
     if (!currentUser) {
       throw new Error(lang === 'en' ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.');
     }
-    const updated = await unlockLectureWithPoints(lecture, currentUser);
-    syncUpdatedStudentLocally(updated);
-    showNotice(
-      'success',
-      lang === 'en'
-        ? `Unlocked "${lecture.title}" successfully!`
-        : `تم فتح محاضرة "${lecture.title}" بنجاح!`
-    );
+    try {
+      const updated = await unlockLectureWithPoints(lecture, currentUser);
+      syncUpdatedStudentLocally(updated);
+      showNotice(
+        'success',
+        lang === 'en'
+          ? `Unlocked "${lecture.title}" successfully!`
+          : `تم فتح محاضرة "${lecture.title}" بنجاح!`
+      );
+    } catch (err: any) {
+      showNotice(
+        'error',
+        err?.message || (lang === 'en' ? 'Could not unlock lecture.' : 'تعذر فتح المحاضرة بالنقاط.')
+      );
+      throw err;
+    }
   };
 
   const handleStudentUnlockAttachment = async (file: AttachmentFile) => {
     if (!currentUser) {
       throw new Error(lang === 'en' ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.');
     }
-    const updated = await unlockAttachmentWithPoints(file, currentUser);
-    syncUpdatedStudentLocally(updated);
-    showNotice(
-      'success',
-      lang === 'en'
-        ? `Unlocked "${file.title}" successfully!`
-        : `تم فتح مذكرة "${file.title}" بنجاح!`
-    );
+    try {
+      const updated = await unlockAttachmentWithPoints(file, currentUser);
+      syncUpdatedStudentLocally(updated);
+      showNotice(
+        'success',
+        lang === 'en'
+          ? `Unlocked "${file.title}" successfully!`
+          : `تم فتح مذكرة "${file.title}" بنجاح!`
+      );
+    } catch (err: any) {
+      showNotice(
+        'error',
+        err?.message || (lang === 'en' ? 'Could not unlock handout.' : 'تعذر فتح المذكرة بالنقاط.')
+      );
+      throw err;
+    }
   };
 
   const handleStudentClaimReward = async (reward: PointReward) => {
     if (!currentUser) {
       throw new Error(lang === 'en' ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.');
     }
-    const updated = await claimRewardWithPoints(reward, currentUser);
-    syncUpdatedStudentLocally(updated);
-    showNotice(
-      'success',
-      lang === 'en'
-        ? `Congrats! You claimed "${reward.title}"!`
-        : `مبروك! حصلت على مكافأة "${reward.title}"!`
-    );
+    try {
+      const updated = await claimRewardWithPoints(reward, currentUser);
+      syncUpdatedStudentLocally(updated);
+      showNotice(
+        'success',
+        lang === 'en'
+          ? `Congrats! You claimed "${reward.title}"!`
+          : `مبروك! حصلت على مكافأة "${reward.title}"!`
+      );
+    } catch (err: any) {
+      showNotice(
+        'error',
+        err?.message || (lang === 'en' ? 'Could not redeem reward.' : 'تعذر استبدال المكافأة.')
+      );
+      throw err;
+    }
   };
 
   const handleResetAllData = async (): Promise<boolean> => {
