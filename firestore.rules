@@ -295,7 +295,7 @@ service cloud.firestore {
         (!('quizViolations' in data) || data.quizViolations == null || data.quizViolations is map);
     }
 
-    function isValidRedeemCode(data) {
+    function isValidVoucherCode(data) {
       return data.keys().hasAll(['id', 'code', 'points', 'maxUses', 'usedCount', 'active', 'createdAtDate', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['id', 'code', 'points', 'maxUses', 'usedCount', 'active', 'label', 'createdBy', 'createdAtDate', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) && data.id.size() <= 64 &&
@@ -309,9 +309,9 @@ service cloud.firestore {
         data.createdAtDate is string && data.createdAtDate.size() <= 50;
     }
 
-    function isValidCodeRedemption(data, codeId, studentUid) {
-      return data.keys().hasAll(['uid', 'studentName', 'code', 'points', 'usedCountApplied', 'walletCredited', 'redeemedAt']) &&
-        data.keys().hasOnly(['uid', 'studentName', 'code', 'points', 'usedCountApplied', 'walletCredited', 'redeemedAt']) &&
+    function isValidVoucherClaim(data, codeId, studentUid) {
+      return data.keys().hasAll(['uid', 'studentName', 'code', 'points', 'usedCountApplied', 'walletCredited', 'claimedAt']) &&
+        data.keys().hasOnly(['uid', 'studentName', 'code', 'points', 'usedCountApplied', 'walletCredited', 'claimedAt']) &&
         data.uid is string && data.uid == studentUid && data.uid.size() <= 128 &&
         data.studentName is string && data.studentName.size() <= 200 &&
         data.code is string && data.code == codeId && data.code.size() <= 64 &&
@@ -320,55 +320,42 @@ service cloud.firestore {
         data.walletCredited is bool;
     }
 
-    function isValidRedemptionAgainstCode(incomingData, codeDoc) {
-      return 'active' in codeDoc &&
-        codeDoc.active == true &&
-        'usedCount' in codeDoc &&
-        codeDoc.usedCount is number &&
-        'maxUses' in codeDoc &&
-        codeDoc.maxUses is number &&
-        codeDoc.usedCount < codeDoc.maxUses &&
-        'points' in codeDoc &&
-        codeDoc.points is number &&
+    function isValidClaimAgainstVoucher(incomingData, voucherDoc) {
+      return 'active' in voucherDoc &&
+        voucherDoc.active == true &&
+        'usedCount' in voucherDoc &&
+        voucherDoc.usedCount is number &&
+        'maxUses' in voucherDoc &&
+        voucherDoc.maxUses is number &&
+        voucherDoc.usedCount < voucherDoc.maxUses &&
+        'points' in voucherDoc &&
+        voucherDoc.points is number &&
         'points' in incomingData &&
-        incomingData.points == codeDoc.points;
+        incomingData.points == voucherDoc.points;
     }
 
-    function isValidRedemptionReceiptForCredit(receiptDoc) {
-      return 'usedCountApplied' in receiptDoc &&
-        receiptDoc.usedCountApplied == true &&
-        'walletCredited' in receiptDoc &&
-        receiptDoc.walletCredited == false;
-    }
-
-    function isValidStudentCodeCredit(incomingData, existingData, codeDoc) {
-      return 'active' in codeDoc &&
-        codeDoc.active == true &&
-        'usedCount' in codeDoc &&
-        codeDoc.usedCount is number &&
-        'maxUses' in codeDoc &&
-        codeDoc.maxUses is number &&
-        codeDoc.usedCount >= 1 &&
-        codeDoc.usedCount <= codeDoc.maxUses &&
-        'points' in codeDoc &&
-        codeDoc.points is number &&
-        codeDoc.points > 0 &&
+    function isValidVoucherClaimForStudentCredit(incomingData, existingData, claimDoc) {
+      return 'usedCountApplied' in claimDoc &&
+        claimDoc.usedCountApplied == true &&
+        'walletCredited' in claimDoc &&
+        claimDoc.walletCredited == false &&
+        'points' in claimDoc &&
+        claimDoc.points is number &&
+        claimDoc.points > 0 &&
+        claimDoc.points <= 100000 &&
         'points' in incomingData &&
         (
-          ((!('points' in existingData) || existingData.points == null) && incomingData.points == codeDoc.points) ||
-          ('points' in existingData && existingData.points is number && incomingData.points == existingData.points + codeDoc.points)
+          ((!('points' in existingData) || existingData.points == null) && incomingData.points == claimDoc.points) ||
+          ('points' in existingData && existingData.points is number && incomingData.points == existingData.points + claimDoc.points)
         );
     }
 
-    function isValidStudentCodeCreditForId(codeId, incomingData, existingData) {
-      return exists(/databases/$(database)/documents/redeemCodes/$(codeId)/redemptions/$(request.auth.uid)) &&
-        isValidRedemptionReceiptForCredit(
-          get(/databases/$(database)/documents/redeemCodes/$(codeId)/redemptions/$(request.auth.uid)).data
-        ) &&
-        isValidStudentCodeCredit(
+    function isValidStudentVoucherCreditForId(codeId, incomingData, existingData) {
+      return exists(/databases/$(database)/documents/voucherCodes/$(codeId)/claims/$(request.auth.uid)) &&
+        isValidVoucherClaimForStudentCredit(
           incomingData,
           existingData,
-          get(/databases/$(database)/documents/redeemCodes/$(codeId)).data
+          get(/databases/$(database)/documents/voucherCodes/$(codeId)/claims/$(request.auth.uid)).data
         );
     }
 
@@ -534,42 +521,42 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(notificationId);
     }
 
-    // Redeem Codes: Single code lookup allowed for signed-in students; full listing reserved for admins
-    match /redeemCodes/{codeId} {
+    // Voucher Codes: Single code lookup allowed for signed-in students; full listing reserved for admins
+    match /voucherCodes/{codeId} {
       allow get: if isSignedIn() && isValidId(codeId);
       allow list: if isAdmin();
-      allow create: if isAdmin() && isValidId(codeId) && isValidRedeemCode(incoming()) && incoming().id == codeId && incoming().code == codeId && incoming().usedCount == 0 && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isValidId(codeId) && isValidRedeemCode(incoming()) && incoming().id == existing().id && incoming().code == existing().code && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time && (
+      allow create: if isAdmin() && isValidId(codeId) && isValidVoucherCode(incoming()) && incoming().id == codeId && incoming().code == codeId && incoming().usedCount == 0 && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(codeId) && isValidVoucherCode(incoming()) && incoming().id == existing().id && incoming().code == existing().code && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time && (
         (
           isSignedIn() &&
           incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt', 'createdAt']) &&
           existing().active == true &&
           existing().usedCount < existing().maxUses &&
           incoming().usedCount == existing().usedCount + 1 &&
-          exists(/databases/$(database)/documents/redeemCodes/$(codeId)/redemptions/$(request.auth.uid)) &&
-          get(/databases/$(database)/documents/redeemCodes/$(codeId)/redemptions/$(request.auth.uid)).data.usedCountApplied == false
+          exists(/databases/$(database)/documents/voucherCodes/$(codeId)/claims/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/voucherCodes/$(codeId)/claims/$(request.auth.uid)).data.usedCountApplied == false
         ) ||
         isAdmin()
       );
       allow delete: if isAdmin() && isValidId(codeId);
 
-      // Subcollection tracking unique student redemptions atomically
-      match /redemptions/{studentUid} {
+      // Subcollection tracking unique per-student voucher claims
+      match /claims/{studentUid} {
         allow get: if isSignedIn() && isValidId(codeId) && isValidId(studentUid) && (request.auth.uid == studentUid || isAdmin());
         allow list: if isAdmin() || (isSignedIn() && 'uid' in resource.data && resource.data.uid == request.auth.uid);
         allow create: if isSignedIn() &&
           isValidId(codeId) &&
           isValidId(studentUid) &&
           request.auth.uid == studentUid &&
-          isValidCodeRedemption(incoming(), codeId, studentUid) &&
+          isValidVoucherClaim(incoming(), codeId, studentUid) &&
           incoming().usedCountApplied == false &&
           incoming().walletCredited == false &&
-          incoming().redeemedAt == request.time &&
-          isValidRedemptionAgainstCode(
+          incoming().claimedAt == request.time &&
+          isValidClaimAgainstVoucher(
             incoming(),
-            get(/databases/$(database)/documents/redeemCodes/$(codeId)).data
+            get(/databases/$(database)/documents/voucherCodes/$(codeId)).data
           );
-        allow update: if isValidId(codeId) && isValidId(studentUid) && isValidCodeRedemption(incoming(), codeId, studentUid) && (
+        allow update: if isValidId(codeId) && isValidId(studentUid) && isValidVoucherClaim(incoming(), codeId, studentUid) && (
           (
             isSignedIn() &&
             request.auth.uid == studentUid &&
@@ -577,7 +564,7 @@ service cloud.firestore {
             incoming().studentName == existing().studentName &&
             incoming().code == existing().code &&
             incoming().points == existing().points &&
-            incoming().redeemedAt == existing().redeemedAt &&
+            incoming().claimedAt == existing().claimedAt &&
             (
               (
                 incoming().diff(existing()).affectedKeys().hasOnly(['usedCountApplied']) &&
@@ -676,7 +663,7 @@ service cloud.firestore {
                       incoming().redeemedCodeIds.hasAll(existing().redeemedCodeIds)
                     )
                   ) &&
-                  isValidStudentCodeCreditForId(
+                  isValidStudentVoucherCreditForId(
                     request.resource.data.lastRedeemedCode,
                     incoming(),
                     existing()

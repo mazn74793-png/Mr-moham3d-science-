@@ -1425,10 +1425,10 @@ export function normalizeRedeemCodeInput(raw: string): string {
 
 export async function saveRedeemCodeToCloud(item: RedeemCode): Promise<void> {
   const cleanCode = normalizeRedeemCodeInput(item.code || item.id);
-  const path = `redeemCodes/${cleanCode}`;
+  const path = `voucherCodes/${cleanCode}`;
   try {
     await runWithAdminTokenRetry(async () => {
-      const ref = doc(db, 'redeemCodes', cleanCode);
+      const ref = doc(db, 'voucherCodes', cleanCode);
       const snap = await getDoc(ref);
       const existingData = snap.exists() ? (snap.data() as Record<string, any>) : null;
       const resolvedMaxUses = Math.max(1, Math.min(100000, Math.round(Number(item.maxUses) || 1)));
@@ -1474,7 +1474,7 @@ export async function saveRedeemCodesBatchToCloud(items: RedeemCode[]): Promise<
       for (const item of items) {
         const cleanCode = normalizeRedeemCodeInput(item.code || item.id);
         if (!cleanCode) continue;
-        const ref = doc(db, 'redeemCodes', cleanCode);
+        const ref = doc(db, 'voucherCodes', cleanCode);
         const clean = stripUndefinedDeep({
           id: cleanCode,
           code: cleanCode,
@@ -1500,7 +1500,7 @@ export async function saveRedeemCodesBatchToCloud(items: RedeemCode[]): Promise<
       await batch.commit();
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'redeemCodes/batch');
+    handleFirestoreError(error, OperationType.WRITE, 'voucherCodes/batch');
   }
 }
 
@@ -1509,10 +1509,10 @@ export async function toggleRedeemCodeActiveInCloud(
   active: boolean
 ): Promise<void> {
   const cleanCode = normalizeRedeemCodeInput(codeId);
-  const path = `redeemCodes/${cleanCode}`;
+  const path = `voucherCodes/${cleanCode}`;
   try {
     await runWithAdminTokenRetry(async () => {
-      const ref = doc(db, 'redeemCodes', cleanCode);
+      const ref = doc(db, 'voucherCodes', cleanCode);
       const snap = await getDoc(ref);
       if (snap.exists()) {
         const d = snap.data() as Record<string, any>;
@@ -1554,10 +1554,10 @@ export async function toggleRedeemCodeActiveInCloud(
 
 export async function deleteRedeemCodeFromCloud(codeId: string): Promise<void> {
   const cleanCode = normalizeRedeemCodeInput(codeId);
-  const path = `redeemCodes/${cleanCode}`;
+  const path = `voucherCodes/${cleanCode}`;
   try {
     await runWithAdminTokenRetry(async () => {
-      await deleteDoc(doc(db, 'redeemCodes', cleanCode));
+      await deleteDoc(doc(db, 'voucherCodes', cleanCode));
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
@@ -1818,24 +1818,17 @@ export async function redeemCodeForStudent(
   let currentStep:
     | 'ensureStudent'
     | 'preRead'
-    | 'step1_receipt'
+    | 'step1_claim'
     | 'step2_incrementCode'
     | 'step3a_creditStudent'
-    | 'step3b_lockReceipt' = 'ensureStudent';
+    | 'step3b_lockClaim' = 'ensureStudent';
   let diagMeta: {
     approvalStatus?: string;
     role?: string;
     codeActive?: boolean;
-    schemaHint?: string;
   } = {};
 
   const isMissingOrEmpty = (v: unknown): boolean => v === undefined || v === null || v === '';
-  const isValidRuleId = (v: unknown, maxLen = 128): boolean =>
-    typeof v === 'string' && v.length > 0 && v.length <= maxLen && /^[a-zA-Z0-9_\-]+$/.test(v);
-  const isValidStringList = (v: unknown, maxItems: number): boolean =>
-    v === undefined ||
-    v === null ||
-    (Array.isArray(v) && v.length <= maxItems && (v.length === 0 || typeof v[0] === 'string'));
 
   const getServerOrCacheDoc = async (ref: ReturnType<typeof doc>) => {
     try {
@@ -1853,30 +1846,30 @@ export async function redeemCodeForStudent(
   }> => {
     currentStep = 'ensureStudent';
     const uid = await ensureStudentCloudDocExists(student);
-    const codeRef = doc(db, 'redeemCodes', cleanCode);
-    const redemptionRef = doc(db, 'redeemCodes', cleanCode, 'redemptions', uid);
+    const voucherRef = doc(db, 'voucherCodes', cleanCode);
+    const claimRef = doc(db, 'voucherCodes', cleanCode, 'claims', uid);
     const studentRef = doc(db, 'students', uid);
 
     currentStep = 'preRead';
-    const [codeSnap, redemptionSnap, studentSnap] = await Promise.all([
-      getServerOrCacheDoc(codeRef),
-      getServerOrCacheDoc(redemptionRef),
+    const [voucherSnap, claimSnap, studentSnap] = await Promise.all([
+      getServerOrCacheDoc(voucherRef),
+      getServerOrCacheDoc(claimRef),
       getServerOrCacheDoc(studentRef),
     ]);
 
-    if (!codeSnap.exists()) {
+    if (!voucherSnap.exists()) {
       throw new Error('كود الشحن غير صحيح أو غير موجود، تأكد من كتابة الأحرف بشكل سليم.');
     }
 
-    const codeData = codeSnap.data() as RedeemCode & { createdAt?: unknown };
-    diagMeta.codeActive = Boolean(codeData.active);
-    if (!codeData.active) {
+    const voucherData = voucherSnap.data() as RedeemCode & { createdAt?: unknown };
+    diagMeta.codeActive = Boolean(voucherData.active);
+    if (!voucherData.active) {
       throw new Error('هذا الكود متوقف حالياً من قبل الإدارة.');
     }
 
-    const rawUsedCount = Number(codeData.usedCount);
+    const rawUsedCount = Number(voucherData.usedCount);
     const currentUsedCount = Number.isFinite(rawUsedCount) && rawUsedCount >= 0 ? rawUsedCount : 0;
-    const rawMaxUses = Number(codeData.maxUses);
+    const rawMaxUses = Number(voucherData.maxUses);
     const maxUses = Number.isFinite(rawMaxUses) && rawMaxUses >= 1 ? rawMaxUses : 1;
 
     if (!studentSnap.exists()) {
@@ -1897,7 +1890,7 @@ export async function redeemCodeForStudent(
       throw new Error('تم رفض تفعيل هذا الحساب من الإدارة، يرجى التواصل مع الدعم.');
     }
 
-    const rawCodePoints = Number(codeData.points);
+    const rawCodePoints = Number(voucherData.points);
     if (!Number.isFinite(rawCodePoints) || rawCodePoints <= 0) {
       throw new Error('قيمة النقاط المسجلة لهذا الكود غير صالحة، يرجى مراجعة الإدارة.');
     }
@@ -1908,376 +1901,122 @@ export async function redeemCodeForStudent(
       : [];
     if (existingRedeemedIdsPre.includes(cleanCode)) {
       if (
-        redemptionSnap.exists() &&
-        redemptionSnap.data()?.usedCountApplied === true &&
-        redemptionSnap.data()?.walletCredited === false
+        claimSnap.exists() &&
+        claimSnap.data()?.usedCountApplied === true &&
+        claimSnap.data()?.walletCredited === false
       ) {
-        await updateDoc(redemptionRef, { walletCredited: true }).catch(() => {});
+        await updateDoc(claimRef, { walletCredited: true }).catch(() => {});
       }
       throw new Error('لقد قمت بشحن هذا الكود من قبل في حسابك.');
     }
 
-    let receiptExists = redemptionSnap.exists();
-    let receiptUsedCountApplied = false;
-    if (receiptExists) {
-      const rData = redemptionSnap.data() as Record<string, any>;
-      const isTrackedReceipt =
-        typeof rData.usedCountApplied === 'boolean' && typeof rData.walletCredited === 'boolean';
-      if (!isTrackedReceipt || rData.walletCredited === true) {
+    let claimExists = claimSnap.exists();
+    let claimUsedCountApplied = false;
+    if (claimExists) {
+      const cData = claimSnap.data() as Record<string, any>;
+      if (cData.walletCredited === true) {
         throw new Error('لقد قمت بشحن هذا الكود من قبل في حسابك.');
       }
-      receiptUsedCountApplied = rData.usedCountApplied === true;
+      claimUsedCountApplied = cData.usedCountApplied === true;
     } else if (currentUsedCount >= maxUses) {
       throw new Error('عذراً، تم استهلاك الحد الأقصى لاستخدامات هذا الكود بالكامل.');
     }
 
-    const rawCurrentPointsPre = Number(currentStudent.points);
-    const currentPointsPre =
-      Number.isFinite(rawCurrentPointsPre) && rawCurrentPointsPre >= 0 ? rawCurrentPointsPre : 0;
-    const newBalancePre = currentPointsPre + rewardPoints;
-    const nextRedeemedIdsPre = [...existingRedeemedIdsPre, cleanCode];
-
-    const allowedCodeKeys = new Set([
-      'id',
-      'code',
-      'points',
-      'maxUses',
-      'usedCount',
-      'active',
-      'label',
-      'createdBy',
-      'createdAtDate',
-      'createdAt',
-      'updatedAt',
-    ]);
-    const allowedStudentKeys = new Set([
-      'id',
-      'uid',
-      'name',
-      'email',
-      'role',
-      'grade',
-      'phone',
-      'parentPhone',
-      'governorate',
-      'avatarUrl',
-      'score',
-      'profileCompleted',
-      'watchedLectureIds',
-      'passedQuizIds',
-      'quizScores',
-      'joinedAt',
-      'points',
-      'unlockedLectureIds',
-      'unlockedAttachmentIds',
-      'claimedRewardIds',
-      'pointsHistory',
-      'lastRedeemedCode',
-      'redeemedCodeIds',
-      'lastSpendTargetType',
-      'lastSpendTargetId',
-      'isBlocked',
-      'blockReason',
-      'approvalStatus',
-      'cancelledQuizIds',
-      'quizViolations',
-      'createdAt',
-      'updatedAt',
-    ]);
-
-    const extraCodeKeys = Object.keys(codeData).filter((k) => !allowedCodeKeys.has(k));
-    const extraStuKeys = Object.keys(currentStudent).filter((k) => !allowedStudentKeys.has(k));
-    const notes: string[] = [];
-    if (extraCodeKeys.length) notes.push(`cExtra=${extraCodeKeys.join(',')}`);
-    if (extraStuKeys.length) notes.push(`sExtra=${extraStuKeys.join(',')}`);
-    if (codeData.id !== cleanCode) notes.push(`cIdDiff=${String(codeData.id)}`);
-    if (codeData.code !== cleanCode) notes.push(`cCodeDiff=${String(codeData.code)}`);
-    if (codeData.active !== true) notes.push(`cAct=${String(codeData.active)}(${typeof codeData.active})`);
-    if (typeof codeData.usedCount !== 'number') notes.push(`cUsedT=${typeof codeData.usedCount}`);
-    if (typeof codeData.maxUses !== 'number') notes.push(`cMaxT=${typeof codeData.maxUses}`);
-    if (typeof codeData.points !== 'number') notes.push(`cPtsT=${typeof codeData.points}`);
-    if (!isValidRuleId(codeData.id, 64)) notes.push(`cId=${String(codeData.id)}`);
-    if (!isValidRuleId(codeData.code, 64)) notes.push(`cCode=${String(codeData.code)}`);
-    if (typeof codeData.points !== 'number' || codeData.points <= 0 || codeData.points > 100000) {
-      notes.push(`cPts=${String(codeData.points)}`);
-    }
-    if (typeof codeData.maxUses !== 'number' || codeData.maxUses <= 0 || codeData.maxUses > 100000) {
-      notes.push(`cMax=${String(codeData.maxUses)}`);
-    }
-    if (
-      typeof currentStudent.points !== 'undefined' &&
-      currentStudent.points !== null &&
-      typeof currentStudent.points !== 'number'
-    ) {
-      notes.push(`sPtsT=${typeof currentStudent.points}`);
-    }
-    if (newBalancePre < 0 || newBalancePre > 10000000) {
-      notes.push(`sBal=${String(newBalancePre)}`);
-    }
-    if (
-      currentStudent.isBlocked !== undefined &&
-      currentStudent.isBlocked !== null &&
-      typeof currentStudent.isBlocked !== 'boolean'
-    ) {
-      notes.push(`sBlkT=${typeof currentStudent.isBlocked}`);
-    }
-    if (
-      currentStudent.blockReason !== undefined &&
-      currentStudent.blockReason !== null &&
-      (typeof currentStudent.blockReason !== 'string' || currentStudent.blockReason.length > 500)
-    ) {
-      notes.push('sBlkRsnBad');
-    }
-    if (
-      codeData.label !== undefined &&
-      codeData.label !== null &&
-      (typeof codeData.label !== 'string' || codeData.label.length > 150)
-    ) {
-      notes.push('cLbl');
-    }
-    if (
-      codeData.createdBy !== undefined &&
-      codeData.createdBy !== null &&
-      (typeof codeData.createdBy !== 'string' || codeData.createdBy.length > 150)
-    ) {
-      notes.push('cBy');
-    }
-    if (typeof codeData.createdAtDate !== 'string' || codeData.createdAtDate.length > 50) {
-      notes.push(`cDate=${typeof codeData.createdAtDate}`);
-    }
-    if (currentStudent.id !== uid || !isValidRuleId(currentStudent.id, 128)) {
-      notes.push('sIdBad');
-    }
-    if (currentStudent.uid !== uid) {
-      notes.push(`sUid=${String(currentStudent.uid)}`);
-    }
-    if (
-      typeof currentStudent.name !== 'string' ||
-      currentStudent.name.length === 0 ||
-      currentStudent.name.length > 200
-    ) {
-      notes.push('sNameBad');
-    }
-    if (
-      currentStudent.email !== undefined &&
-      currentStudent.email !== null &&
-      (typeof currentStudent.email !== 'string' || currentStudent.email.length > 200)
-    ) {
-      notes.push('sEmailBad');
-    }
-    if (currentStudent.role !== 'student' && currentStudent.role !== 'teacher') {
-      notes.push(`sRole=${String(currentStudent.role)}`);
-    }
-    if (
-      currentStudent.grade !== undefined &&
-      currentStudent.grade !== null &&
-      currentStudent.grade !== '' &&
-      !isValidRuleId(currentStudent.grade, 64)
-    ) {
-      notes.push(`sGrade=${String(currentStudent.grade)}`);
-    }
-    if (typeof currentStudent.phone !== 'string' || currentStudent.phone.length > 50) {
-      notes.push(`sPhone=${typeof currentStudent.phone}`);
-    }
-    if (typeof currentStudent.profileCompleted !== 'boolean') {
-      notes.push(`sProf=${typeof currentStudent.profileCompleted}`);
-    }
-    if (isMissingOrEmpty(currentStudent.createdAt)) {
-      notes.push('sNoCreated');
-    }
-    if (
-      currentStudent.parentPhone !== undefined &&
-      currentStudent.parentPhone !== null &&
-      (typeof currentStudent.parentPhone !== 'string' || currentStudent.parentPhone.length > 50)
-    ) {
-      notes.push('sPPhoneBad');
-    }
-    if (
-      currentStudent.governorate !== undefined &&
-      currentStudent.governorate !== null &&
-      (typeof currentStudent.governorate !== 'string' || currentStudent.governorate.length > 150)
-    ) {
-      notes.push('sGovBad');
-    }
-    if (
-      currentStudent.avatarUrl !== undefined &&
-      currentStudent.avatarUrl !== null &&
-      (typeof currentStudent.avatarUrl !== 'string' || currentStudent.avatarUrl.length > 2000)
-    ) {
-      notes.push('sAvBad');
-    }
-    if (
-      currentStudent.score !== undefined &&
-      currentStudent.score !== null &&
-      typeof currentStudent.score !== 'number'
-    ) {
-      notes.push('sScoreBad');
-    }
-    if (!isValidStringList(currentStudent.watchedLectureIds, 500)) notes.push('sWatchBad');
-    if (!isValidStringList(currentStudent.passedQuizIds, 500)) notes.push('sPassBad');
-    if (!isValidStringList(currentStudent.unlockedLectureIds, 500)) notes.push('sUnlLecBad');
-    if (!isValidStringList(currentStudent.unlockedAttachmentIds, 500)) notes.push('sUnlAttBad');
-    if (!isValidStringList(currentStudent.claimedRewardIds, 500)) notes.push('sClaimBad');
-    if (!isValidStringList(nextRedeemedIdsPre, 500)) notes.push('sRedeemIdsBad');
-    if (!isValidStringList(currentStudent.cancelledQuizIds, 200)) notes.push('sCancelBad');
-    if (
-      currentStudent.lastSpendTargetType !== undefined &&
-      currentStudent.lastSpendTargetType !== null &&
-      !['lecture', 'attachment', 'reward'].includes(String(currentStudent.lastSpendTargetType))
-    ) {
-      notes.push(`sSpendT=${String(currentStudent.lastSpendTargetType)}`);
-    }
-    if (
-      currentStudent.lastSpendTargetId !== undefined &&
-      currentStudent.lastSpendTargetId !== null &&
-      (typeof currentStudent.lastSpendTargetId !== 'string' ||
-        currentStudent.lastSpendTargetId.length > 128)
-    ) {
-      notes.push('sSpendIdBad');
-    }
-    if (
-      currentStudent.quizScores !== undefined &&
-      currentStudent.quizScores !== null &&
-      !isPlainObject(currentStudent.quizScores)
-    ) {
-      notes.push('sQuizMapBad');
-    }
-    if (
-      currentStudent.quizViolations !== undefined &&
-      currentStudent.quizViolations !== null &&
-      !isPlainObject(currentStudent.quizViolations)
-    ) {
-      notes.push('sViolMapBad');
-    }
-    if (
-      currentStudent.joinedAt !== undefined &&
-      currentStudent.joinedAt !== null &&
-      (typeof currentStudent.joinedAt !== 'string' || currentStudent.joinedAt.length > 50)
-    ) {
-      notes.push('sJoinBad');
-    }
-    const rawApproval = currentStudent.approvalStatus as unknown;
-    if (rawApproval === null) notes.push('sAppNull');
-    if (rawApproval === '') notes.push('sAppEmpty');
-    if (
-      rawApproval !== undefined &&
-      rawApproval !== null &&
-      rawApproval !== '' &&
-      !['pending', 'approved', 'rejected'].includes(String(rawApproval))
-    ) {
-      notes.push(`sApp=${String(rawApproval)}`);
-    }
-    diagMeta.schemaHint = notes.join(';');
-
     const safeStudentName =
       String(currentStudent.name || student.name || 'طالب').trim().slice(0, 200) || 'طالب';
 
-    // Step 1: Create per-student redemption receipt using pure get() rules (no existsAfter/getAfter)
-    if (!receiptExists) {
-      currentStep = 'step1_receipt';
-      await setDoc(redemptionRef, {
+    // Step 1: Create unique per-student voucher claim receipt
+    if (!claimExists) {
+      currentStep = 'step1_claim';
+      await setDoc(claimRef, {
         uid,
         studentName: safeStudentName,
         code: cleanCode,
         points: rewardPoints,
         usedCountApplied: false,
         walletCredited: false,
-        redeemedAt: serverTimestamp(),
+        claimedAt: serverTimestamp(),
       });
-      receiptExists = true;
-      receiptUsedCountApplied = false;
+      claimExists = true;
+      claimUsedCountApplied = false;
     }
 
-    // Step 2: Atomically increment code.usedCount and lock receipt.usedCountApplied = true
-    if (!receiptUsedCountApplied) {
+    // Step 2: Atomically increment voucherCodes.usedCount and mark claim.usedCountApplied = true
+    if (!claimUsedCountApplied) {
       currentStep = 'step2_incrementCode';
       await runTransaction(db, async (tx) => {
-        const [txCodeSnap, txRedemptionSnap] = await Promise.all([
-          tx.get(codeRef),
-          tx.get(redemptionRef),
+        const [txVoucherSnap, txClaimSnap] = await Promise.all([
+          tx.get(voucherRef),
+          tx.get(claimRef),
         ]);
-        if (!txCodeSnap.exists()) {
+        if (!txVoucherSnap.exists()) {
           throw new Error('كود الشحن غير صحيح أو غير موجود، تأكد من كتابة الأحرف بشكل سليم.');
         }
-        const txCodeData = txCodeSnap.data() as RedeemCode & { createdAt?: unknown };
-        if (!txCodeData.active) {
+        const txVoucherData = txVoucherSnap.data() as RedeemCode & { createdAt?: unknown };
+        if (!txVoucherData.active) {
           throw new Error('هذا الكود متوقف حالياً من قبل الإدارة.');
         }
-        if (!txRedemptionSnap.exists()) {
-          throw new Error('تعذر التحقق من سجل تفعيل الكود، حاول مرة أخرى.');
+        if (!txClaimSnap.exists()) {
+          throw new Error('تعذر التحقق من إيصال تفعيل الكود، حاول مرة أخرى.');
         }
-        const txRedemptionData = txRedemptionSnap.data() as Record<string, any>;
-        if (txRedemptionData.walletCredited === true) {
+        const txClaimData = txClaimSnap.data() as Record<string, any>;
+        if (txClaimData.walletCredited === true) {
           throw new Error('لقد قمت بشحن هذا الكود من قبل في حسابك.');
         }
-        if (txRedemptionData.usedCountApplied === true) {
+        if (txClaimData.usedCountApplied === true) {
           return;
         }
-        const txRawUsed = Number(txCodeData.usedCount);
+        const txRawUsed = Number(txVoucherData.usedCount);
         const txCurUsed = Number.isFinite(txRawUsed) && txRawUsed >= 0 ? txRawUsed : 0;
-        const txRawMax = Number(txCodeData.maxUses);
+        const txRawMax = Number(txVoucherData.maxUses);
         const txMaxUses = Number.isFinite(txRawMax) && txRawMax >= 1 ? txRawMax : 1;
         if (txCurUsed >= txMaxUses) {
           throw new Error('عذراً، تم استهلاك الحد الأقصى لاستخدامات هذا الكود بالكامل.');
         }
 
-        const codeUpdate: Record<string, any> = {
+        const voucherUpdate: Record<string, any> = {
           usedCount: txCurUsed + 1,
           updatedAt: serverTimestamp(),
         };
-        if (isMissingOrEmpty(txCodeData.createdAt)) {
-          codeUpdate.createdAt = serverTimestamp();
+        if (isMissingOrEmpty(txVoucherData.createdAt)) {
+          voucherUpdate.createdAt = serverTimestamp();
         }
-        tx.update(codeRef, codeUpdate);
-        tx.update(redemptionRef, { usedCountApplied: true });
+        tx.update(voucherRef, voucherUpdate);
+        tx.update(claimRef, { usedCountApplied: true });
       });
     }
 
-    // Step 3A: Credit student wallet and append cleanCode to redeemedCodeIds (single-doc write)
+    // Step 3A: Credit student wallet and record cleanCode in redeemedCodeIds
     currentStep = 'step3a_creditStudent';
     const step3Result = await runTransaction(db, async (tx) => {
-      const [txCodeSnap, txRedemptionSnap, txStudentSnap] = await Promise.all([
-        tx.get(codeRef),
-        tx.get(redemptionRef),
+      const [txVoucherSnap, txClaimSnap, txStudentSnap] = await Promise.all([
+        tx.get(voucherRef),
+        tx.get(claimRef),
         tx.get(studentRef),
       ]);
 
-      if (!txCodeSnap.exists()) {
+      if (!txVoucherSnap.exists()) {
         throw new Error('كود الشحن غير صحيح أو غير موجود، تأكد من كتابة الأحرف بشكل سليم.');
       }
-      if (!txRedemptionSnap.exists()) {
-        throw new Error('تعذر التحقق من سجل تفعيل الكود، حاول مرة أخرى.');
+      if (!txClaimSnap.exists()) {
+        throw new Error('تعذر التحقق من إيصال تفعيل الكود، حاول مرة أخرى.');
       }
       if (!txStudentSnap.exists()) {
         throw new Error('تعذر العثور على ملف الطالب السحابي.');
       }
 
-      const txCodeData = txCodeSnap.data() as RedeemCode & { createdAt?: unknown };
-      const txRedemptionData = txRedemptionSnap.data() as Record<string, any>;
+      const txVoucherData = txVoucherSnap.data() as RedeemCode & { createdAt?: unknown };
+      const txClaimData = txClaimSnap.data() as Record<string, any>;
       const txStudent = txStudentSnap.data() as UserProfile & {
         uid?: string;
         createdAt?: unknown;
       };
 
-      const step3Notes: string[] = [];
-      if (txCodeData.usedCount < 1 || txCodeData.usedCount > txCodeData.maxUses) {
-        step3Notes.push(`cUsed3=${String(txCodeData.usedCount)}/${String(txCodeData.maxUses)}`);
-      }
-      if (txRedemptionData.usedCountApplied !== true) {
-        step3Notes.push(`rApp=${String(txRedemptionData.usedCountApplied)}`);
-      }
-      if (txRedemptionData.walletCredited !== false) {
-        step3Notes.push(`rCred=${String(txRedemptionData.walletCredited)}`);
-      }
-      if (step3Notes.length) {
-        diagMeta.schemaHint = [diagMeta.schemaHint, ...step3Notes].filter(Boolean).join(';');
-      }
-
-      if (txRedemptionData.walletCredited === true) {
+      if (txClaimData.walletCredited === true) {
         throw new Error('لقد قمت بشحن هذا الكود من قبل في حسابك.');
       }
 
-      const txRewardPoints = Number(txCodeData.points);
+      const txRewardPoints = Number(txClaimData.points ?? txVoucherData.points);
       if (!Number.isFinite(txRewardPoints) || txRewardPoints <= 0) {
         throw new Error('قيمة النقاط المسجلة لهذا الكود غير صالحة، يرجى مراجعة الإدارة.');
       }
@@ -2300,7 +2039,7 @@ export async function redeemCodeForStudent(
       const historyEntry: PointsHistoryEntry = stripUndefinedDeep({
         id: `pt-${Date.now()}`,
         type: 'redeem',
-        title: txCodeData.label ? `شحن كود (${txCodeData.label})` : `شحن كود: ${cleanCode}`,
+        title: txVoucherData.label ? `شحن كود (${txVoucherData.label})` : `شحن كود: ${cleanCode}`,
         delta: txRewardPoints,
         code: cleanCode,
         date: new Date().toISOString().split('T')[0],
@@ -2349,10 +2088,10 @@ export async function redeemCodeForStudent(
       };
     });
 
-    // Step 3B: Lock receipt as walletCredited = true
-    currentStep = 'step3b_lockReceipt';
-    await updateDoc(redemptionRef, { walletCredited: true }).catch((lockErr) => {
-      console.warn('Receipt lock skipped (student wallet already credited):', lockErr?.message || lockErr);
+    // Step 3B: Mark voucher claim receipt as walletCredited = true
+    currentStep = 'step3b_lockClaim';
+    await updateDoc(claimRef, { walletCredited: true }).catch((lockErr) => {
+      console.warn('Voucher claim lock skipped:', lockErr?.message || lockErr);
     });
 
     return step3Result;
@@ -2372,8 +2111,7 @@ export async function redeemCodeForStudent(
       } catch (retryErr: any) {
         const retryDetails = extractFirestoreErrorDetails(retryErr);
         if (retryDetails.isPermissionDenied || retryDetails.isUnauthenticated) {
-          const extra = diagMeta.schemaHint ? ` | ${diagMeta.schemaHint}` : '';
-          const diagContext = `[${currentStep} | ${diagMeta.role || student.role} | ${diagMeta.approvalStatus || 'unknown'}${extra}]`;
+          const diagContext = `[${currentStep} | ${diagMeta.role || student.role} | ${diagMeta.approvalStatus || 'unknown'}]`;
           try {
             const enrichedErr = new Error(
               `${retryDetails.rawMessage || 'Missing or insufficient permissions.'} ${diagContext}`
@@ -2381,7 +2119,7 @@ export async function redeemCodeForStudent(
             handleFirestoreError(
               enrichedErr,
               OperationType.WRITE,
-              `redeemCodes/${cleanCode}/redemptions/${fbUser.uid}`
+              `voucherCodes/${cleanCode}/claims/${fbUser.uid}`
             );
           } catch {}
 
@@ -2391,7 +2129,7 @@ export async function redeemCodeForStudent(
             );
           }
           throw new Error(
-            `تعذر شحن الكود بسبب صلاحيات الحساب السحابية. تأكد من موافقة الإدارة على حسابك أو أعد تسجيل الدخول ثم حاول مرة أخرى. ${diagContext}`
+            'تعذر تفعيل الكود بسبب صلاحيات الحساب السحابية. تأكد من موافقة الإدارة على حسابك أو أعد تسجيل الدخول ثم حاول مرة أخرى.'
           );
         }
         throw retryErr;

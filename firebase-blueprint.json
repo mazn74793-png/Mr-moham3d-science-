@@ -178,8 +178,8 @@
       },
       "required": ["id", "uid", "name", "role", "phone", "profileCompleted", "createdAt", "updatedAt"]
     },
-    "RedeemCode": {
-      "title": "RedeemCode",
+    "VoucherCode": {
+      "title": "VoucherCode",
       "description": "Admin-generated points voucher code with point value and usage cap.",
       "type": "object",
       "properties": {
@@ -197,9 +197,9 @@
       },
       "required": ["id", "code", "points", "maxUses", "usedCount", "active", "createdAtDate", "createdAt", "updatedAt"]
     },
-    "CodeRedemption": {
-      "title": "CodeRedemption",
-      "description": "Per-student redemption receipt under a redeem code subcollection.",
+    "VoucherClaim": {
+      "title": "VoucherClaim",
+      "description": "Per-student voucher claim receipt under a voucher code subcollection.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
@@ -208,9 +208,9 @@
         "points": { "type": "number" },
         "usedCountApplied": { "type": "boolean" },
         "walletCredited": { "type": "boolean" },
-        "redeemedAt": { "type": "string", "format": "date-time" }
+        "claimedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "studentName", "code", "points", "usedCountApplied", "walletCredited", "redeemedAt"]
+      "required": ["uid", "studentName", "code", "points", "usedCountApplied", "walletCredited", "claimedAt"]
     },
     "PointReward": {
       "title": "PointReward",
@@ -302,13 +302,13 @@
       "schema": { "$ref": "#/entities/StudentProfile" },
       "description": "Private student profiles strictly isolated by owner UID or admin."
     },
-    "/redeemCodes/{codeId}": {
-      "schema": { "$ref": "#/entities/RedeemCode" },
-      "description": "Points redeem codes created by admins; single get allowed for signed-in students, full list reserved for admins."
+    "/voucherCodes/{codeId}": {
+      "schema": { "$ref": "#/entities/VoucherCode" },
+      "description": "Points voucher codes created by admins; single get allowed for signed-in students, full list reserved for admins."
     },
-    "/redeemCodes/{codeId}/redemptions/{studentUid}": {
-      "schema": { "$ref": "#/entities/CodeRedemption" },
-      "description": "Atomic redemption receipts preventing duplicate claims per student."
+    "/voucherCodes/{codeId}/claims/{studentUid}": {
+      "schema": { "$ref": "#/entities/VoucherClaim" },
+      "description": "Per-student voucher claim receipts preventing duplicate claims per student."
     },
     "/rewards/{rewardId}": {
       "schema": { "$ref": "#/entities/PointReward" },

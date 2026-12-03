@@ -999,14 +999,14 @@ export default function App() {
 
         unsubscribers.push(
           onSnapshot(
-            collection(db, 'redeemCodes'),
+            collection(db, 'voucherCodes'),
             (snap) => {
               const list = snap.docs.map((d) => d.data() as RedeemCode);
               list.sort((a, b) => (b.createdAtDate || '').localeCompare(a.createdAtDate || ''));
               setRedeemCodes(list);
             },
             (error) => {
-              console.warn('RedeemCodes admin listener error:', error.message);
+              console.warn('VoucherCodes admin listener error:', error.message);
             }
           )
         );
