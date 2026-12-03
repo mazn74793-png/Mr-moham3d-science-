@@ -334,6 +334,13 @@ service cloud.firestore {
         incomingData.points == codeDoc.points;
     }
 
+    function isValidRedemptionReceiptForCredit(receiptDoc) {
+      return 'usedCountApplied' in receiptDoc &&
+        receiptDoc.usedCountApplied == true &&
+        'walletCredited' in receiptDoc &&
+        receiptDoc.walletCredited == false;
+    }
+
     function isValidStudentCodeCredit(incomingData, existingData, codeDoc) {
       return 'active' in codeDoc &&
         codeDoc.active == true &&
@@ -353,6 +360,18 @@ service cloud.firestore {
         );
     }
 
+    function isValidStudentCodeCreditForId(codeId, incomingData, existingData) {
+      return exists(/databases/$(database)/documents/redeemCodes/$(codeId)/redemptions/$(request.auth.uid)) &&
+        isValidRedemptionReceiptForCredit(
+          get(/databases/$(database)/documents/redeemCodes/$(codeId)/redemptions/$(request.auth.uid)).data
+        ) &&
+        isValidStudentCodeCredit(
+          incomingData,
+          existingData,
+          get(/databases/$(database)/documents/redeemCodes/$(codeId)).data
+        );
+    }
+
     function isValidStudentSpend(incomingData, existingData, itemData, requireActive) {
       return (!requireActive || ('active' in itemData && itemData.active == true)) &&
         'pointsCost' in itemData &&
@@ -360,6 +379,34 @@ service cloud.firestore {
         itemData.pointsCost > 0 &&
         'points' in incomingData &&
         incomingData.points == existingData.points - itemData.pointsCost;
+    }
+
+    function isValidStudentSpendForTarget(targetType, targetId, incomingData, existingData) {
+      return (
+        targetType == 'lecture' &&
+        isValidStudentSpend(
+          incomingData,
+          existingData,
+          get(/databases/$(database)/documents/lectures/$(targetId)).data,
+          false
+        )
+      ) || (
+        targetType == 'attachment' &&
+        isValidStudentSpend(
+          incomingData,
+          existingData,
+          get(/databases/$(database)/documents/attachments/$(targetId)).data,
+          false
+        )
+      ) || (
+        targetType == 'reward' &&
+        isValidStudentSpend(
+          incomingData,
+          existingData,
+          get(/databases/$(database)/documents/rewards/$(targetId)).data,
+          true
+        )
+      );
     }
 
     function isValidPointReward(data) {
@@ -629,13 +676,10 @@ service cloud.firestore {
                       incoming().redeemedCodeIds.hasAll(existing().redeemedCodeIds)
                     )
                   ) &&
-                  exists(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)/redemptions/$(request.auth.uid)) &&
-                  get(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)/redemptions/$(request.auth.uid)).data.usedCountApplied == true &&
-                  get(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)/redemptions/$(request.auth.uid)).data.walletCredited == false &&
-                  isValidStudentCodeCredit(
+                  isValidStudentCodeCreditForId(
+                    request.resource.data.lastRedeemedCode,
                     incoming(),
-                    existing(),
-                    get(/databases/$(database)/documents/redeemCodes/$(incoming().lastRedeemedCode)).data
+                    existing()
                   )
                 ) ||
                 // Action 3: Spend Points to Unlock Lecture, Handout, or Reward
@@ -651,34 +695,11 @@ service cloud.firestore {
                   incoming().lastSpendTargetId is string &&
                   isValidId(incoming().lastSpendTargetId) &&
                   'lastSpendTargetType' in incoming() &&
-                  (
-                    (
-                      incoming().lastSpendTargetType == 'lecture' &&
-                      isValidStudentSpend(
-                        incoming(),
-                        existing(),
-                        get(/databases/$(database)/documents/lectures/$(incoming().lastSpendTargetId)).data,
-                        false
-                      )
-                    ) ||
-                    (
-                      incoming().lastSpendTargetType == 'attachment' &&
-                      isValidStudentSpend(
-                        incoming(),
-                        existing(),
-                        get(/databases/$(database)/documents/attachments/$(incoming().lastSpendTargetId)).data,
-                        false
-                      )
-                    ) ||
-                    (
-                      incoming().lastSpendTargetType == 'reward' &&
-                      isValidStudentSpend(
-                        incoming(),
-                        existing(),
-                        get(/databases/$(database)/documents/rewards/$(incoming().lastSpendTargetId)).data,
-                        true
-                      )
-                    )
+                  isValidStudentSpendForTarget(
+                    request.resource.data.lastSpendTargetType,
+                    request.resource.data.lastSpendTargetId,
+                    incoming(),
+                    existing()
                   )
                 )
               )
