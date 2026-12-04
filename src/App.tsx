@@ -1773,7 +1773,7 @@ export default function App() {
     }
 
     if (finalUser.profileCompleted && fbUser) {
-      saveStudentToCloud(finalUser, fbUser.uid).catch((err) =>
+      saveStudentToCloud(finalUser, fbUser.uid, false, { createOnlyIfMissing: true }).catch((err) =>
         console.warn('Cloud student save warning:', err)
       );
     }

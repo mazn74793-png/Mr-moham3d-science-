@@ -1172,17 +1172,21 @@ export async function deleteQuizFromCloud(id: string): Promise<void> {
 export async function saveStudentToCloud(
   student: UserProfile,
   authUid?: string,
-  allowPointsOverride = false
+  allowPointsOverride = false,
+  options?: { createOnlyIfMissing?: boolean }
 ): Promise<void> {
   const docId = sanitizeDocId(student.id, 'std');
   const path = `students/${docId}`;
   try {
     const executeWrite = async () => {
       const ref = doc(db, 'students', docId);
-      const snap = await getDoc(ref);
+      const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
       const existingData = snap.exists() ? (snap.data() as Record<string, any>) : null;
       const uid =
-        String(existingData?.uid || (student as { uid?: string }).uid || authUid || auth.currentUser?.uid || docId)
+        (allowPointsOverride
+          ? String(existingData?.uid || (student as { uid?: string }).uid || authUid || docId)
+          : String(authUid || auth.currentUser?.uid || existingData?.uid || (student as { uid?: string }).uid || docId)
+        )
           .trim()
           .slice(0, 128) || docId;
       const cleanGrade = sanitizeGradeId(student.grade, 'third');
@@ -1357,11 +1361,107 @@ export async function saveStudentToCloud(
             throw createErr;
           }
         }
-      } else {
-        await updateDoc(ref, {
-          ...baseClean,
-          updatedAt: serverTimestamp(),
-        });
+      } else if (existingData) {
+        if (existingData.isBlocked === true || existingData.approvalStatus === 'rejected') {
+          return;
+        }
+        if (existingData.role === 'teacher') {
+          return;
+        }
+
+        const missingCreatedAt =
+          existingData.createdAt === undefined ||
+          existingData.createdAt === null ||
+          existingData.createdAt === '';
+        const hasUnknownKey = Object.keys(existingData).some((k) => !STUDENT_SCHEMA_KEY_SET.has(k));
+
+        if (options?.createOnlyIfMissing) {
+          const invalidName =
+            typeof existingData.name !== 'string' ||
+            !existingData.name.trim() ||
+            existingData.name.length > 200;
+          const invalidPhone =
+            typeof existingData.phone !== 'string' || existingData.phone.length > 50;
+          const invalidProfileCompleted = typeof existingData.profileCompleted !== 'boolean';
+          const invalidGrade =
+            existingData.grade !== undefined &&
+            existingData.grade !== null &&
+            existingData.grade !== '' &&
+            (typeof existingData.grade !== 'string' ||
+              existingData.grade.length > 64 ||
+              !/^[a-zA-Z0-9_-]+$/.test(existingData.grade));
+
+          const needsRepair =
+            missingCreatedAt ||
+            hasUnknownKey ||
+            existingData.id !== docId ||
+            existingData.uid !== uid ||
+            existingData.role !== 'student' ||
+            invalidName ||
+            invalidPhone ||
+            invalidProfileCompleted ||
+            invalidGrade;
+          if (!needsRepair) {
+            return;
+          }
+          const minimalRepair: Record<string, any> = {
+            id: docId,
+            uid,
+            role: 'student',
+            updatedAt: serverTimestamp(),
+          };
+          if (missingCreatedAt) {
+            minimalRepair.createdAt = serverTimestamp();
+          }
+          if (invalidName) {
+            minimalRepair.name = baseClean.name;
+          }
+          if (invalidPhone) {
+            minimalRepair.phone = baseClean.phone;
+          }
+          if (invalidProfileCompleted) {
+            minimalRepair.profileCompleted = baseClean.profileCompleted;
+          }
+          if (invalidGrade) {
+            minimalRepair.grade = cleanGrade;
+          }
+          if (hasUnknownKey) {
+            const scrubbed: Record<string, any> = {};
+            for (const [k, v] of Object.entries(existingData)) {
+              if (STUDENT_SCHEMA_KEY_SET.has(k)) {
+                scrubbed[k] = v;
+              }
+            }
+            Object.assign(scrubbed, minimalRepair);
+            await setDoc(ref, scrubbed);
+          } else {
+            await updateDoc(ref, minimalRepair);
+          }
+          return;
+        }
+
+        if (hasUnknownKey) {
+          const scrubbed: Record<string, any> = {};
+          for (const [k, v] of Object.entries(existingData)) {
+            if (STUDENT_SCHEMA_KEY_SET.has(k)) {
+              scrubbed[k] = v;
+            }
+          }
+          Object.assign(scrubbed, baseClean, {
+            createdAt: existingData.createdAt || serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          await setDoc(ref, scrubbed);
+        } else {
+          const updatePayload: Record<string, any> = {
+            ...baseClean,
+            updatedAt: serverTimestamp(),
+          };
+          if (missingCreatedAt) {
+            updatePayload.createdAt = serverTimestamp();
+          }
+          await updateDoc(ref, updatePayload);
+        }
       }
     };
 

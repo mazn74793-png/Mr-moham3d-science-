@@ -609,18 +609,19 @@ service cloud.firestore {
           request.auth.uid == studentId &&
           incoming().id == studentId &&
           incoming().uid == request.auth.uid &&
-          incoming().role == existing().role &&
+          incoming().role == 'student' &&
+          (!('role' in existing()) || incoming().role == existing().role) &&
           (!('isBlocked' in existing()) || existing().isBlocked != true) &&
           (
             // Action 1A: Onboarding / Basic Contact Profile Update (permitted even while awaiting approval)
             isAllowedStudentDiff([
-              'uid', 'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
+              'id', 'uid', 'role', 'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
               'avatarUrl', 'profileCompleted', 'joinedAt', 'createdAt', 'updatedAt'
             ]) ||
             // Action 1A-Auto: Onboarding / Auto-Approval when admin disabled student approval gate
             (
               isAllowedStudentDiff([
-                'uid', 'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
+                'id', 'uid', 'role', 'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
                 'avatarUrl', 'profileCompleted', 'approvalStatus', 'joinedAt', 'createdAt', 'updatedAt'
               ]) &&
               (!('approvalStatus' in existing()) || existing().approvalStatus != 'rejected') &&
@@ -633,7 +634,7 @@ service cloud.firestore {
               isStudentEligibleForActiveAccess() &&
               // Action 1B: Academic Progress / Quiz Results / Anti-Cheat Exam Lock Update
               isAllowedStudentDiff([
-                'uid', 'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
+                'id', 'uid', 'role', 'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
                 'avatarUrl', 'score', 'profileCompleted', 'watchedLectureIds',
                 'passedQuizIds', 'quizScores', 'cancelledQuizIds', 'quizViolations',
                 'joinedAt', 'createdAt', 'updatedAt'
