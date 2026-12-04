@@ -226,6 +226,7 @@ export default function App() {
   });
 
   const [students, setStudents] = useState<UserProfile[]>([]);
+  const rawStudentsListRef = useRef<UserProfile[]>([]);
   const [studentsLoading, setStudentsLoading] = useState(false);
 
   const [cloudinaryConfig, setCloudinaryConfig] = useState<CloudinaryConfig>(
@@ -1005,6 +1006,7 @@ export default function App() {
               setStudentsLoading(false);
               setStudentsSyncError(null);
               const list = snap.docs.map((d) => d.data() as UserProfile);
+              rawStudentsListRef.current = list;
               setStudents(list);
               reconcileStudentsListWithLedgers(list)
                 .then((reconciled) => {
@@ -1038,6 +1040,15 @@ export default function App() {
               const list = snap.docs.map((d) => d.data() as RedeemCode);
               list.sort((a, b) => (b.createdAtDate || '').localeCompare(a.createdAtDate || ''));
               setRedeemCodes(list);
+              if (rawStudentsListRef.current.length > 0) {
+                reconcileStudentsListWithLedgers(rawStudentsListRef.current)
+                  .then((reconciled) => {
+                    if (!cancelled) {
+                      setStudents(reconciled);
+                    }
+                  })
+                  .catch(() => {});
+              }
             },
             (error) => {
               console.warn('VoucherCodes admin listener error:', error.message);
@@ -1603,6 +1614,13 @@ export default function App() {
         }
         setCurrentView('teacher');
         localStorage.setItem('mm_last_view', 'teacher');
+        if (rawStudentsListRef.current.length > 0) {
+          reconcileStudentsListWithLedgers(rawStudentsListRef.current)
+            .then((reconciled) => {
+              setStudents(reconciled);
+            })
+            .catch(() => {});
+        }
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
@@ -2222,6 +2240,7 @@ export default function App() {
       const res = resetResult as Awaited<
         ReturnType<typeof resetAllStudentsPointsAndPermissionsInCloud>
       >;
+      rawStudentsListRef.current = res.updatedStudents;
       setStudents(res.updatedStudents);
       setRedeemCodes(res.updatedCodes);
       return {

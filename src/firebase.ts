@@ -30,6 +30,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  getDocsFromServer,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -1769,11 +1770,63 @@ export const EMPTY_STUDENT_POINTS_LEDGER: StudentPointsLedger = {
   claimedRewards: [],
 };
 
+export interface VoucherClaimSummary {
+  uid: string;
+  studentName: string;
+  code: string;
+  points: number;
+  usedCountApplied: boolean;
+  walletCredited: boolean;
+  claimedAtDate?: string;
+}
+
+export async function fetchVoucherClaimsSummaryForAdmin(
+  codeIds: string[]
+): Promise<Record<string, VoucherClaimSummary[]>> {
+  const uniqueIds = Array.from(
+    new Set(codeIds.map((id) => normalizeRedeemCodeInput(id) || String(id).trim()).filter(Boolean))
+  );
+  if (uniqueIds.length === 0) return {};
+
+  const entries = await Promise.all(
+    uniqueIds.map(async (codeId) => {
+      try {
+        const claimsRef = collection(db, 'voucherCodes', codeId, 'claims');
+        const snap = await getDocsFromServer(claimsRef).catch(() => getDocs(claimsRef));
+        const list: VoucherClaimSummary[] = snap.docs.map((d) => {
+          const data = d.data() as Record<string, any>;
+          let claimedAtDate: string | undefined;
+          if (data.claimedAt && typeof data.claimedAt.toDate === 'function') {
+            try {
+              claimedAtDate = data.claimedAt.toDate().toISOString().split('T')[0];
+            } catch {}
+          }
+          return {
+            uid: String(data.uid || d.id),
+            studentName: String(data.studentName || 'طالب'),
+            code: String(data.code || codeId),
+            points: Number(data.points) || 0,
+            usedCountApplied: Boolean(data.usedCountApplied),
+            walletCredited: Boolean(data.walletCredited),
+            claimedAtDate,
+          };
+        });
+        return [codeId, list] as const;
+      } catch {
+        return [codeId, [] as VoucherClaimSummary[]] as const;
+      }
+    })
+  );
+
+  return Object.fromEntries(entries);
+}
+
 export async function fetchStudentPointsLedger(uid: string): Promise<StudentPointsLedger> {
   if (!uid) return EMPTY_STUDENT_POINTS_LEDGER;
   const readCol = async <T,>(subcol: string): Promise<T[]> => {
     try {
-      const snap = await getDocs(collection(db, 'students', uid, subcol));
+      const colRef = collection(db, 'students', uid, subcol);
+      const snap = await getDocsFromServer(colRef).catch(() => getDocs(colRef));
       return snap.docs.map((d) => d.data() as T);
     } catch {
       return [];
@@ -2530,17 +2583,45 @@ export async function claimRewardWithPoints(
   return reconcileStudentWithLedger({ ...rawStudent, id: uid }, nextLedger);
 }
 
-async function commitBatchedOps(
-  ops: Array<(batch: ReturnType<typeof writeBatch>) => void>
-): Promise<void> {
-  const CHUNK_SIZE = 380;
+interface ResetBatchOp {
+  path: string;
+  applyToBatch: (batch: ReturnType<typeof writeBatch>) => void;
+  executeSingle: () => Promise<void>;
+}
+
+async function commitResetOpsWithFallback(ops: ResetBatchOp[]): Promise<void> {
+  if (ops.length === 0) return;
+  const CHUNK_SIZE = 350;
+  let successCount = 0;
+  let firstFatalError: { error: any; path: string } | null = null;
+
   for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
-    const batch = writeBatch(db);
     const chunk = ops.slice(i, i + CHUNK_SIZE);
-    for (const apply of chunk) {
-      apply(batch);
+    try {
+      const batch = writeBatch(db);
+      for (const op of chunk) {
+        op.applyToBatch(batch);
+      }
+      await batch.commit();
+      successCount += chunk.length;
+    } catch (batchErr: any) {
+      console.warn('Batch reset chunk failed, falling back to per-doc execution:', batchErr?.message || batchErr);
+      for (const op of chunk) {
+        try {
+          await op.executeSingle();
+          successCount += 1;
+        } catch (singleErr: any) {
+          console.error(`Reset failed for ${op.path}:`, singleErr?.message || singleErr);
+          if (!firstFatalError) {
+            firstFatalError = { error: singleErr, path: op.path };
+          }
+        }
+      }
     }
-    await batch.commit();
+  }
+
+  if (firstFatalError && successCount === 0) {
+    handleFirestoreError(firstFatalError.error, OperationType.WRITE, firstFatalError.path);
   }
 }
 
@@ -2550,50 +2631,75 @@ export async function resetAllStudentsPointsAndPermissionsInCloud(): Promise<{
   updatedStudents: UserProfile[];
   updatedCodes: RedeemCode[];
 }> {
-  const path = 'students';
+  let activeErrorPath = 'students';
   try {
     return await runWithAdminTokenRetry(async () => {
+      const getServerOrCachedDocs = async (colRef: ReturnType<typeof collection>) => {
+        try {
+          return await getDocsFromServer(colRef);
+        } catch {
+          return await getDocs(colRef);
+        }
+      };
+
       const [studentsSnap, vouchersSnap] = await Promise.all([
-        getDocs(collection(db, 'students')),
-        getDocs(collection(db, 'voucherCodes')),
+        getServerOrCachedDocs(collection(db, 'students')),
+        getServerOrCachedDocs(collection(db, 'voucherCodes')),
       ]);
 
-      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+      const ops: ResetBatchOp[] = [];
       const updatedStudents: UserProfile[] = [];
       const updatedCodes: RedeemCode[] = [];
+      const validIdRegex = /^[a-zA-Z0-9_\-]+$/;
 
       // Collect all subcollection docs across students and voucherCodes in parallel
       const studentSubSnaps = await Promise.all(
         studentsSnap.docs.map(async (sDoc) => {
           const [vc, ul, ua, cr] = await Promise.all([
-            getDocs(collection(db, 'students', sDoc.id, 'voucherCredits')).catch(() => null),
-            getDocs(collection(db, 'students', sDoc.id, 'unlockedLectures')).catch(() => null),
-            getDocs(collection(db, 'students', sDoc.id, 'unlockedAttachments')).catch(() => null),
-            getDocs(collection(db, 'students', sDoc.id, 'claimedRewards')).catch(() => null),
+            getServerOrCachedDocs(collection(db, 'students', sDoc.id, 'voucherCredits')).catch(() => null),
+            getServerOrCachedDocs(collection(db, 'students', sDoc.id, 'unlockedLectures')).catch(() => null),
+            getServerOrCachedDocs(collection(db, 'students', sDoc.id, 'unlockedAttachments')).catch(() => null),
+            getServerOrCachedDocs(collection(db, 'students', sDoc.id, 'claimedRewards')).catch(() => null),
           ]);
-          return [vc, ul, ua, cr];
+          return { studentId: sDoc.id, subSnaps: [vc, ul, ua, cr] };
         })
       );
 
-      for (const subList of studentSubSnaps) {
-        for (const subSnap of subList) {
+      for (const entry of studentSubSnaps) {
+        if (!validIdRegex.test(entry.studentId) || entry.studentId.length > 128) continue;
+        for (const subSnap of entry.subSnaps) {
           if (!subSnap) continue;
           for (const d of subSnap.docs) {
-            ops.push((b) => b.delete(d.ref));
+            if (!validIdRegex.test(d.id) || d.id.length > 128) continue;
+            const docPath = d.ref.path;
+            ops.push({
+              path: docPath,
+              applyToBatch: (b) => b.delete(d.ref),
+              executeSingle: () => deleteDoc(d.ref),
+            });
           }
         }
       }
 
       const voucherClaimsSnaps = await Promise.all(
-        vouchersSnap.docs.map((vDoc) =>
-          getDocs(collection(db, 'voucherCodes', vDoc.id, 'claims')).catch(() => null)
-        )
+        vouchersSnap.docs.map(async (vDoc) => ({
+          codeId: vDoc.id,
+          snap: await getServerOrCachedDocs(collection(db, 'voucherCodes', vDoc.id, 'claims')).catch(
+            () => null
+          ),
+        }))
       );
 
-      for (const claimsSnap of voucherClaimsSnaps) {
-        if (!claimsSnap) continue;
-        for (const d of claimsSnap.docs) {
-          ops.push((b) => b.delete(d.ref));
+      for (const entry of voucherClaimsSnaps) {
+        if (!entry.snap || !validIdRegex.test(entry.codeId) || entry.codeId.length > 128) continue;
+        for (const d of entry.snap.docs) {
+          if (!validIdRegex.test(d.id) || d.id.length > 128) continue;
+          const docPath = d.ref.path;
+          ops.push({
+            path: docPath,
+            applyToBatch: (b) => b.delete(d.ref),
+            executeSingle: () => deleteDoc(d.ref),
+          });
         }
       }
 
@@ -2648,30 +2754,96 @@ export async function resetAllStudentsPointsAndPermissionsInCloud(): Promise<{
           approvalStatus: 'approved',
         });
 
-        ops.push((b) =>
-          b.set(sDoc.ref, {
-            ...cleanDoc,
-            createdAt: d.createdAt || serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          })
-        );
         updatedStudents.push(cleanDoc as UserProfile);
+
+        if (!validIdRegex.test(sDoc.id) || sDoc.id.length > 128) {
+          continue;
+        }
+
+        const missingCreatedAt =
+          d.createdAt === undefined || d.createdAt === null || d.createdAt === '';
+        const hasUnknownKey = Object.keys(d).some((k) => !STUDENT_SCHEMA_KEY_SET.has(k));
+        const missingRequired =
+          typeof d.id !== 'string' ||
+          d.id !== sDoc.id ||
+          typeof d.uid !== 'string' ||
+          !d.uid.trim() ||
+          typeof d.name !== 'string' ||
+          !d.name.trim() ||
+          (d.role !== 'student' && d.role !== 'teacher') ||
+          typeof d.phone !== 'string' ||
+          typeof d.profileCompleted !== 'boolean' ||
+          (d.grade !== undefined &&
+            d.grade !== null &&
+            d.grade !== '' &&
+            (typeof d.grade !== 'string' || !validIdRegex.test(d.grade) || d.grade.length > 64));
+
+        const docPath = `students/${sDoc.id}`;
+        if (hasUnknownKey || missingRequired) {
+          const payload = {
+            ...cleanDoc,
+            createdAt: missingCreatedAt ? serverTimestamp() : d.createdAt,
+            updatedAt: serverTimestamp(),
+          };
+          ops.push({
+            path: docPath,
+            applyToBatch: (b) => b.set(sDoc.ref, payload),
+            executeSingle: () => setDoc(sDoc.ref, payload),
+          });
+        } else {
+          const updatePayload: Record<string, any> = {
+            points: 0,
+            unlockedLectureIds: [],
+            unlockedAttachmentIds: [],
+            claimedRewardIds: [],
+            redeemedCodeIds: [],
+            pointsHistory: [],
+            isBlocked: false,
+            approvalStatus: 'approved',
+            updatedAt: serverTimestamp(),
+          };
+          if (missingCreatedAt) {
+            updatePayload.createdAt = serverTimestamp();
+          }
+          if ('lastRedeemedCode' in d) {
+            updatePayload.lastRedeemedCode = deleteField();
+          }
+          if ('lastSpendTargetType' in d) {
+            updatePayload.lastSpendTargetType = deleteField();
+          }
+          if ('lastSpendTargetId' in d) {
+            updatePayload.lastSpendTargetId = deleteField();
+          }
+          if ('blockReason' in d) {
+            updatePayload.blockReason = deleteField();
+          }
+          ops.push({
+            path: docPath,
+            applyToBatch: (b) => b.update(sDoc.ref, updatePayload),
+            executeSingle: () => updateDoc(sDoc.ref, updatePayload),
+          });
+        }
       }
+
+      const voucherSchemaKeys = new Set([
+        'id',
+        'code',
+        'points',
+        'maxUses',
+        'usedCount',
+        'active',
+        'label',
+        'createdBy',
+        'createdAtDate',
+        'createdAt',
+        'updatedAt',
+      ]);
 
       for (const vDoc of vouchersSnap.docs) {
         const d = vDoc.data() as Record<string, any>;
-        const cleanCode = normalizeRedeemCodeInput(d.code || vDoc.id) || vDoc.id;
-        const preservedId =
-          typeof d.id === 'string' && /^[a-zA-Z0-9_\-]+$/.test(d.id) && d.id.length <= 64
-            ? d.id
-            : vDoc.id;
-        const preservedCode =
-          typeof d.code === 'string' && /^[a-zA-Z0-9_\-]+$/.test(d.code) && d.code.length <= 64
-            ? d.code
-            : cleanCode;
         const cleanVoucher = stripUndefinedDeep({
-          id: preservedId,
-          code: preservedCode,
+          id: vDoc.id,
+          code: vDoc.id,
           points: Math.max(1, Math.min(100000, Math.round(Number(d.points) || 10))),
           maxUses: Math.max(1, Math.min(100000, Math.round(Number(d.maxUses) || 1))),
           usedCount: 0,
@@ -2688,17 +2860,56 @@ export async function resetAllStudentsPointsAndPermissionsInCloud(): Promise<{
             d.createdAtDate || new Date().toISOString().split('T')[0]
           ).slice(0, 50),
         });
-        ops.push((b) =>
-          b.set(vDoc.ref, {
-            ...cleanVoucher,
-            createdAt: d.createdAt || serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          })
-        );
         updatedCodes.push(cleanVoucher as RedeemCode);
+
+        if (!validIdRegex.test(vDoc.id) || vDoc.id.length > 64) {
+          continue;
+        }
+
+        const missingCreatedAt =
+          d.createdAt === undefined || d.createdAt === null || d.createdAt === '';
+        const hasUnknownKey = Object.keys(d).some((k) => !voucherSchemaKeys.has(k));
+        const needsRepair =
+          hasUnknownKey ||
+          d.id !== vDoc.id ||
+          d.code !== vDoc.id ||
+          typeof d.points !== 'number' ||
+          d.points <= 0 ||
+          typeof d.maxUses !== 'number' ||
+          d.maxUses <= 0 ||
+          typeof d.active !== 'boolean' ||
+          typeof d.createdAtDate !== 'string';
+
+        const docPath = `voucherCodes/${vDoc.id}`;
+        if (needsRepair) {
+          const payload = {
+            ...cleanVoucher,
+            createdAt: missingCreatedAt ? serverTimestamp() : d.createdAt,
+            updatedAt: serverTimestamp(),
+          };
+          ops.push({
+            path: docPath,
+            applyToBatch: (b) => b.set(vDoc.ref, payload),
+            executeSingle: () => setDoc(vDoc.ref, payload),
+          });
+        } else {
+          const updatePayload: Record<string, any> = {
+            usedCount: 0,
+            updatedAt: serverTimestamp(),
+          };
+          if (missingCreatedAt) {
+            updatePayload.createdAt = serverTimestamp();
+          }
+          ops.push({
+            path: docPath,
+            applyToBatch: (b) => b.update(vDoc.ref, updatePayload),
+            executeSingle: () => updateDoc(vDoc.ref, updatePayload),
+          });
+        }
       }
 
-      await commitBatchedOps(ops);
+      activeErrorPath = 'students/batch-reset';
+      await commitResetOpsWithFallback(ops);
 
       return {
         studentsResetCount: updatedStudents.length,
@@ -2708,7 +2919,7 @@ export async function resetAllStudentsPointsAndPermissionsInCloud(): Promise<{
       };
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.WRITE, activeErrorPath);
   }
 }
 

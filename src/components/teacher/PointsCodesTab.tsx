@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Ticket,
   Plus,
@@ -17,10 +17,16 @@ import {
   X,
   RotateCcw,
   ShieldCheck,
+  RefreshCw,
 } from 'lucide-react';
 import { AttachmentFile, Lecture, PointReward, RedeemCode } from '../../types';
 import { GradeItem, getGradeDisplayName } from '../../types/siteConfig';
-import { getLastCloudWriteError, normalizeRedeemCodeInput } from '../../firebase';
+import {
+  fetchVoucherClaimsSummaryForAdmin,
+  getLastCloudWriteError,
+  normalizeRedeemCodeInput,
+  VoucherClaimSummary,
+} from '../../firebase';
 
 interface PointsCodesTabProps {
   redeemCodes: RedeemCode[];
@@ -91,7 +97,30 @@ export const PointsCodesTab: React.FC<PointsCodesTabProps> = ({
   const [confirmDeleteReward, setConfirmDeleteReward] = useState<string | null>(null);
   const [confirmBulkReset, setConfirmBulkReset] = useState(false);
   const [runningBulkReset, setRunningBulkReset] = useState(false);
+  const [claimsByCode, setClaimsByCode] = useState<Record<string, VoucherClaimSummary[]>>({});
+  const [loadingClaims, setLoadingClaims] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const codeSignature = redeemCodes.map((c) => `${c.id}:${c.usedCount || 0}`).join('|');
+
+  const refreshClaims = React.useCallback(async () => {
+    const ids = redeemCodes.map((c) => c.code || c.id).filter(Boolean);
+    if (ids.length === 0) {
+      setClaimsByCode({});
+      return;
+    }
+    setLoadingClaims(true);
+    try {
+      const map = await fetchVoucherClaimsSummaryForAdmin(ids);
+      setClaimsByCode(map);
+    } finally {
+      setLoadingClaims(false);
+    }
+  }, [codeSignature]);
+
+  useEffect(() => {
+    refreshClaims();
+  }, [refreshClaims]);
 
   const showToast = (type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
@@ -537,14 +566,25 @@ export const PointsCodesTab: React.FC<PointsCodesTabProps> = ({
             <h3 className="text-sm font-bold text-slate-800 dark:text-white font-kufi">
               الأكواد المسجلة ({redeemCodes.length})
             </h3>
-            <button
-              type="button"
-              onClick={handleCopyAllActive}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer"
-            >
-              {copiedAll ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedAll ? 'تم نسخ جميع الأكواد المتاحة!' : 'نسخ جميع الأكواد المتاحة'}</span>
-            </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={refreshClaims}
+                disabled={loadingClaims}
+                className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingClaims ? 'animate-spin' : ''}`} />
+                <span>{loadingClaims ? 'جاري التحديث...' : 'تحديث سجل الاستخدام'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyAllActive}
+                className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedAll ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedAll ? 'تم نسخ جميع الأكواد المتاحة!' : 'نسخ جميع الأكواد المتاحة'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Inline Edit Redeem Code Panel */}
@@ -640,20 +680,25 @@ export const PointsCodesTab: React.FC<PointsCodesTabProps> = ({
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[420px] overflow-y-auto pr-1">
               {redeemCodes.map((item) => {
-                const used = item.usedCount || 0;
+                const codeKey = normalizeRedeemCodeInput(item.code || item.id) || item.id;
+                const codeClaims = (claimsByCode[codeKey] || []).filter(
+                  (c) => c.walletCredited || c.usedCountApplied
+                );
+                const used = Math.max(item.usedCount || 0, codeClaims.length);
                 const max = item.maxUses || 1;
                 const exhausted = used >= max;
+                const partiallyUsed = used > 0 && !exhausted;
 
                 return (
                   <div
                     key={item.id}
-                    className={`p-4 rounded-2xl border flex items-center justify-between gap-3 ${
+                    className={`p-4 rounded-2xl border flex items-start justify-between gap-3 ${
                       !item.active || exhausted
-                        ? 'bg-slate-50/80 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800 opacity-75'
+                        ? 'bg-slate-50/80 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800'
                         : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700'
                     }`}
                   >
-                    <div className="space-y-1 min-w-0">
+                    <div className="space-y-1.5 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span
                           dir="ltr"
@@ -663,6 +708,25 @@ export const PointsCodesTab: React.FC<PointsCodesTabProps> = ({
                         </span>
                         <span className="font-mono text-xs font-bold text-amber-600 dark:text-amber-400">
                           +{item.points} نقطة
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
+                            exhausted
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : partiallyUsed
+                              ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                              : item.active
+                              ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          }`}
+                        >
+                          {exhausted
+                            ? 'تم الاستخدام بالكامل ✓'
+                            : partiallyUsed
+                            ? 'مستخدم جزئياً'
+                            : item.active
+                            ? 'متاح للشحن'
+                            : 'متوقف'}
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2 tabular-nums">
@@ -676,6 +740,18 @@ export const PointsCodesTab: React.FC<PointsCodesTabProps> = ({
                           </>
                         )}
                       </div>
+                      {codeClaims.length > 0 && (
+                        <div className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium pt-0.5 leading-relaxed">
+                          استخدمه:{' '}
+                          {codeClaims
+                            .map((c) =>
+                              c.claimedAtDate
+                                ? `${c.studentName} (${c.claimedAtDate})`
+                                : c.studentName
+                            )
+                            .join('، ')}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">

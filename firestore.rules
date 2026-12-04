@@ -524,9 +524,11 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(codeId);
       allow list: if isAdmin();
       allow create: if isAdmin() && isValidId(codeId) && isValidVoucherCode(incoming()) && incoming().id == codeId && incoming().code == codeId && incoming().usedCount == 0 && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isValidId(codeId) && isValidVoucherCode(incoming()) && incoming().id == existing().id && incoming().code == existing().code && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time && (
+      allow update: if isValidId(codeId) && isValidVoucherCode(incoming()) && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time && (
         (
           isSignedIn() &&
+          incoming().id == existing().id &&
+          incoming().code == existing().code &&
           incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt', 'createdAt']) &&
           existing().active == true &&
           existing().usedCount < existing().maxUses &&
@@ -534,7 +536,11 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/voucherCodes/$(codeId)/claims/$(request.auth.uid)) &&
           get(/databases/$(database)/documents/voucherCodes/$(codeId)/claims/$(request.auth.uid)).data.usedCountApplied == false
         ) ||
-        isAdmin()
+        (
+          isAdmin() &&
+          incoming().id == codeId &&
+          incoming().code == codeId
+        )
       );
       allow delete: if isAdmin() && isValidId(codeId);
 
