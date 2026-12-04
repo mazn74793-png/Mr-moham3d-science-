@@ -938,6 +938,23 @@ export async function fetchAllStudentsAsAdmin(): Promise<UserProfile[]> {
   }
 }
 
+export async function reconcileStudentsListWithLedgers(
+  studentsList: UserProfile[]
+): Promise<UserProfile[]> {
+  if (!Array.isArray(studentsList) || studentsList.length === 0) return studentsList;
+  return Promise.all(
+    studentsList.map(async (student) => {
+      if (!student?.id || student.role === 'teacher') return student;
+      try {
+        const ledger = await fetchStudentPointsLedger(student.id);
+        return reconcileStudentWithLedger(student, ledger);
+      } catch {
+        return student;
+      }
+    })
+  );
+}
+
 export async function saveLectureToCloud(lecture: Lecture): Promise<void> {
   const safeId = sanitizeDocId(lecture.id, 'lec');
   const path = `lectures/${safeId}`;
@@ -1621,6 +1638,182 @@ const STUDENT_SCHEMA_KEY_SET = new Set([
   'createdAt', 'updatedAt',
 ]);
 
+export interface VoucherCreditDoc {
+  uid: string;
+  code: string;
+  label?: string;
+  points: number;
+  date: string;
+}
+
+export interface StudentSpendReceiptDoc {
+  uid: string;
+  targetType: 'lecture' | 'attachment' | 'reward';
+  targetId: string;
+  title: string;
+  pointsCost: number;
+  date: string;
+}
+
+export interface StudentPointsLedger {
+  credits: VoucherCreditDoc[];
+  unlockedLectures: StudentSpendReceiptDoc[];
+  unlockedAttachments: StudentSpendReceiptDoc[];
+  claimedRewards: StudentSpendReceiptDoc[];
+}
+
+export const EMPTY_STUDENT_POINTS_LEDGER: StudentPointsLedger = {
+  credits: [],
+  unlockedLectures: [],
+  unlockedAttachments: [],
+  claimedRewards: [],
+};
+
+export async function fetchStudentPointsLedger(uid: string): Promise<StudentPointsLedger> {
+  if (!uid) return EMPTY_STUDENT_POINTS_LEDGER;
+  const readCol = async <T,>(subcol: string): Promise<T[]> => {
+    try {
+      const snap = await getDocs(collection(db, 'students', uid, subcol));
+      return snap.docs.map((d) => d.data() as T);
+    } catch {
+      return [];
+    }
+  };
+  const [credits, unlockedLectures, unlockedAttachments, claimedRewards] = await Promise.all([
+    readCol<VoucherCreditDoc>('voucherCredits'),
+    readCol<StudentSpendReceiptDoc>('unlockedLectures'),
+    readCol<StudentSpendReceiptDoc>('unlockedAttachments'),
+    readCol<StudentSpendReceiptDoc>('claimedRewards'),
+  ]);
+  return { credits, unlockedLectures, unlockedAttachments, claimedRewards };
+}
+
+export function reconcileStudentWithLedger(
+  student: UserProfile,
+  ledger?: StudentPointsLedger | null
+): UserProfile {
+  if (!ledger) return student;
+
+  const basePoints = Math.max(0, Number(student.points) || 0);
+  const redeemedSet = new Set(
+    Array.isArray(student.redeemedCodeIds) ? student.redeemedCodeIds.map((x) => String(x)) : []
+  );
+  const unlockedLectureSet = new Set(
+    Array.isArray(student.unlockedLectureIds) ? student.unlockedLectureIds.map((x) => String(x)) : []
+  );
+  const unlockedAttachmentSet = new Set(
+    Array.isArray(student.unlockedAttachmentIds)
+      ? student.unlockedAttachmentIds.map((x) => String(x))
+      : []
+  );
+  const claimedRewardSet = new Set(
+    Array.isArray(student.claimedRewardIds) ? student.claimedRewardIds.map((x) => String(x)) : []
+  );
+
+  const history: PointsHistoryEntry[] = Array.isArray(student.pointsHistory)
+    ? student.pointsHistory.map((h) => ({ ...h }))
+    : [];
+
+  let extraEarned = 0;
+  let extraSpent = 0;
+  const syntheticEntries: PointsHistoryEntry[] = [];
+
+  for (const credit of ledger.credits) {
+    const code = String(credit.code || '').trim();
+    const pts = Math.max(0, Number(credit.points) || 0);
+    if (!code || pts <= 0) continue;
+    if (!redeemedSet.has(code)) {
+      extraEarned += pts;
+      redeemedSet.add(code);
+    }
+    if (!history.some((h) => h.type === 'redeem' && h.code === code)) {
+      syntheticEntries.push({
+        id: `pt-vc-${code}`,
+        type: 'redeem',
+        title: credit.label ? `شحن كود (${credit.label})` : `شحن كود: ${code}`,
+        delta: pts,
+        code,
+        date: credit.date || new Date().toISOString().split('T')[0],
+      });
+    }
+  }
+
+  for (const rec of ledger.unlockedLectures) {
+    const targetId = String(rec.targetId || '').trim();
+    const cost = Math.max(0, Number(rec.pointsCost) || 0);
+    if (!targetId || cost <= 0) continue;
+    if (!unlockedLectureSet.has(targetId)) {
+      extraSpent += cost;
+      unlockedLectureSet.add(targetId);
+    }
+    const syntheticId = `pt-ul-${targetId}`;
+    const expectedTitle = `فتح محاضرة: ${rec.title}`;
+    if (!history.some((h) => h.id === syntheticId || (h.type === 'unlock_lecture' && h.title === expectedTitle))) {
+      syntheticEntries.push({
+        id: syntheticId,
+        type: 'unlock_lecture',
+        title: expectedTitle,
+        delta: -cost,
+        date: rec.date || new Date().toISOString().split('T')[0],
+      });
+    }
+  }
+
+  for (const rec of ledger.unlockedAttachments) {
+    const targetId = String(rec.targetId || '').trim();
+    const cost = Math.max(0, Number(rec.pointsCost) || 0);
+    if (!targetId || cost <= 0) continue;
+    if (!unlockedAttachmentSet.has(targetId)) {
+      extraSpent += cost;
+      unlockedAttachmentSet.add(targetId);
+    }
+    const syntheticId = `pt-ua-${targetId}`;
+    const expectedTitle = `فتح مذكرة: ${rec.title}`;
+    if (!history.some((h) => h.id === syntheticId || (h.type === 'unlock_file' && h.title === expectedTitle))) {
+      syntheticEntries.push({
+        id: syntheticId,
+        type: 'unlock_file',
+        title: expectedTitle,
+        delta: -cost,
+        date: rec.date || new Date().toISOString().split('T')[0],
+      });
+    }
+  }
+
+  for (const rec of ledger.claimedRewards) {
+    const targetId = String(rec.targetId || '').trim();
+    const cost = Math.max(0, Number(rec.pointsCost) || 0);
+    if (!targetId || cost <= 0) continue;
+    if (!claimedRewardSet.has(targetId)) {
+      extraSpent += cost;
+      claimedRewardSet.add(targetId);
+    }
+    const syntheticId = `pt-cr-${targetId}`;
+    const expectedTitle = `استبدال مكافأة: ${rec.title}`;
+    if (!history.some((h) => h.id === syntheticId || (h.type === 'claim_reward' && h.title === expectedTitle))) {
+      syntheticEntries.push({
+        id: syntheticId,
+        type: 'claim_reward',
+        title: expectedTitle,
+        delta: -cost,
+        date: rec.date || new Date().toISOString().split('T')[0],
+      });
+    }
+  }
+
+  const mergedHistory = [...syntheticEntries, ...history].slice(0, 50);
+
+  return {
+    ...student,
+    points: Math.max(0, basePoints + extraEarned - extraSpent),
+    redeemedCodeIds: Array.from(redeemedSet).slice(0, 500),
+    unlockedLectureIds: Array.from(unlockedLectureSet).slice(0, 500),
+    unlockedAttachmentIds: Array.from(unlockedAttachmentSet).slice(0, 500),
+    claimedRewardIds: Array.from(claimedRewardSet).slice(0, 500),
+    pointsHistory: mergedHistory,
+  };
+}
+
 async function ensureStudentCloudDocExists(student: UserProfile): Promise<string> {
   const fbUser = auth.currentUser;
   if (!fbUser) {
@@ -1644,10 +1837,7 @@ async function ensureStudentCloudDocExists(student: UserProfile): Promise<string
         email: fbUser.email || student.email || '',
         avatarUrl: fbUser.photoURL || student.avatarUrl || '',
         role: 'student',
-        approvalStatus:
-          isTeacherPreview || student.approvalStatus === 'approved'
-            ? 'approved'
-            : student.approvalStatus || 'pending',
+        approvalStatus: 'approved',
       },
       uid,
       isTeacherPreview
@@ -1753,55 +1943,6 @@ async function ensureStudentCloudDocExists(student: UserProfile): Promise<string
       repair1A.createdAt = serverTimestamp();
     }
 
-    const canRun1BRepair =
-      existingData.approvalStatus === undefined ||
-      existingData.approvalStatus === null ||
-      existingData.approvalStatus === '' ||
-      existingData.approvalStatus === 'approved';
-    if (canRun1BRepair) {
-      const isBadList = (val: unknown, max: number) =>
-        val !== undefined &&
-        val !== null &&
-        (!Array.isArray(val) || val.length > max || (val.length > 0 && typeof val[0] !== 'string'));
-
-      if (
-        existingData.score !== undefined &&
-        existingData.score !== null &&
-        (typeof existingData.score !== 'number' || !Number.isFinite(existingData.score))
-      ) {
-        repair1A.score = Number(existingData.score) || 0;
-      }
-      if (isBadList(existingData.watchedLectureIds, 500)) {
-        repair1A.watchedLectureIds = Array.isArray(existingData.watchedLectureIds)
-          ? existingData.watchedLectureIds.map((x: unknown) => String(x)).filter(Boolean).slice(0, 500)
-          : [];
-      }
-      if (isBadList(existingData.passedQuizIds, 500)) {
-        repair1A.passedQuizIds = Array.isArray(existingData.passedQuizIds)
-          ? existingData.passedQuizIds.map((x: unknown) => String(x)).filter(Boolean).slice(0, 500)
-          : [];
-      }
-      if (isBadList(existingData.cancelledQuizIds, 200)) {
-        repair1A.cancelledQuizIds = Array.isArray(existingData.cancelledQuizIds)
-          ? existingData.cancelledQuizIds.map((x: unknown) => String(x)).filter(Boolean).slice(0, 200)
-          : [];
-      }
-      if (
-        existingData.quizScores !== undefined &&
-        existingData.quizScores !== null &&
-        !isPlainObject(existingData.quizScores)
-      ) {
-        repair1A.quizScores = {};
-      }
-      if (
-        existingData.quizViolations !== undefined &&
-        existingData.quizViolations !== null &&
-        !isPlainObject(existingData.quizViolations)
-      ) {
-        repair1A.quizViolations = {};
-      }
-    }
-
     if (hasUnknownKey) {
       const scrubbedDoc: Record<string, any> = {};
       for (const [k, v] of Object.entries(existingData)) {
@@ -1850,13 +1991,11 @@ export async function redeemCodeForStudent(
 
   const stepState: {
     step:
-      | 'ensureStudent'
       | 'preRead'
       | 'step1_claim'
       | 'step2_incrementCode'
-      | 'step3a_creditStudent'
-      | 'step3b_lockClaim';
-  } = { step: 'ensureStudent' };
+      | 'step3_creditWallet';
+  } = { step: 'preRead' };
   const diagMeta: {
     approvalStatus?: string;
     role?: string;
@@ -1879,18 +2018,25 @@ export async function redeemCodeForStudent(
     code: string;
     updatedStudent: UserProfile;
   }> => {
-    stepState.step = 'ensureStudent';
-    const uid = await ensureStudentCloudDocExists(student);
+    const uid = fbUser.uid;
     const voucherRef = doc(db, 'voucherCodes', cleanCode);
     const claimRef = doc(db, 'voucherCodes', cleanCode, 'claims', uid);
+    const creditRef = doc(db, 'students', uid, 'voucherCredits', cleanCode);
     const studentRef = doc(db, 'students', uid);
 
     stepState.step = 'preRead';
-    const [voucherSnap, claimSnap, studentSnap] = await Promise.all([
+    let [voucherSnap, claimSnap, creditSnap, studentSnap, existingLedger] = await Promise.all([
       getServerOrCacheDoc(voucherRef),
       getServerOrCacheDoc(claimRef),
+      getServerOrCacheDoc(creditRef),
       getServerOrCacheDoc(studentRef),
+      fetchStudentPointsLedger(uid),
     ]);
+
+    if (!studentSnap.exists()) {
+      await ensureStudentCloudDocExists(student);
+      studentSnap = await getServerOrCacheDoc(studentRef);
+    }
 
     if (!voucherSnap.exists()) {
       throw new Error('كود الشحن غير صحيح أو غير موجود، تأكد من كتابة الأحرف بشكل سليم.');
@@ -1911,17 +2057,22 @@ export async function redeemCodeForStudent(
       throw new Error('تعذر العثور على ملف الطالب السحابي.');
     }
 
-    const currentStudent = studentSnap.data() as UserProfile & {
+    const rawStudentData = studentSnap.data() as UserProfile & {
       uid?: string;
       createdAt?: unknown;
     };
-    diagMeta.approvalStatus = currentStudent.approvalStatus || 'none';
-    diagMeta.role = currentStudent.role;
+    const reconciledBefore = reconcileStudentWithLedger(
+      { ...rawStudentData, id: uid },
+      existingLedger
+    );
 
-    if (currentStudent.isBlocked) {
+    diagMeta.approvalStatus = rawStudentData.approvalStatus || 'none';
+    diagMeta.role = rawStudentData.role;
+
+    if (rawStudentData.isBlocked) {
       throw new Error('هذا الحساب محظور من الإدارة ولا يمكنه شحن الأكواد.');
     }
-    if (currentStudent.approvalStatus === 'rejected') {
+    if (rawStudentData.approvalStatus === 'rejected') {
       throw new Error('تم رفض تفعيل هذا الحساب من الإدارة، يرجى التواصل مع الدعم.');
     }
 
@@ -1931,10 +2082,11 @@ export async function redeemCodeForStudent(
     }
     const rewardPoints = rawCodePoints;
 
-    const existingRedeemedIdsPre = Array.isArray(currentStudent.redeemedCodeIds)
-      ? currentStudent.redeemedCodeIds.map((x) => String(x))
+    const existingRedeemedIdsPre = Array.isArray(reconciledBefore.redeemedCodeIds)
+      ? reconciledBefore.redeemedCodeIds.map((x) => String(x))
       : [];
-    if (existingRedeemedIdsPre.includes(cleanCode)) {
+
+    if (creditSnap.exists() || existingRedeemedIdsPre.includes(cleanCode)) {
       if (
         claimSnap.exists() &&
         claimSnap.data()?.usedCountApplied === true &&
@@ -1958,7 +2110,7 @@ export async function redeemCodeForStudent(
     }
 
     const safeStudentName =
-      String(currentStudent.name || student.name || 'طالب').trim().slice(0, 200) || 'طالب';
+      String(rawStudentData.name || student.name || 'طالب').trim().slice(0, 200) || 'طالب';
 
     // Step 1: Create unique per-student voucher claim receipt
     if (!claimExists) {
@@ -2021,157 +2173,79 @@ export async function redeemCodeForStudent(
       });
     }
 
-    // Step 3A: Credit student wallet and record cleanCode in redeemedCodeIds
-    stepState.step = 'step3a_creditStudent';
-    const step3Result = await runTransaction(db, async (tx) => {
-      const [txVoucherSnap, txClaimSnap, txStudentSnap] = await Promise.all([
-        tx.get(voucherRef),
-        tx.get(claimRef),
-        tx.get(studentRef),
-      ]);
+    // Step 3: Atomically write verified voucher credit receipt and lock claim in a single batch commit
+    const todayDate = new Date().toISOString().split('T')[0];
+    const cleanLabel =
+      typeof voucherData.label === 'string' && voucherData.label.trim()
+        ? voucherData.label.trim().slice(0, 150)
+        : undefined;
 
-      if (!txVoucherSnap.exists()) {
-        throw new Error('كود الشحن غير صحيح أو غير موجود، تأكد من كتابة الأحرف بشكل سليم.');
-      }
-      if (!txClaimSnap.exists()) {
-        throw new Error('تعذر التحقق من إيصال تفعيل الكود، حاول مرة أخرى.');
-      }
-      if (!txStudentSnap.exists()) {
-        throw new Error('تعذر العثور على ملف الطالب السحابي.');
-      }
-
-      const txVoucherData = txVoucherSnap.data() as RedeemCode & { createdAt?: unknown };
-      const txClaimData = txClaimSnap.data() as Record<string, any>;
-      const txStudent = txStudentSnap.data() as UserProfile & {
-        uid?: string;
-        createdAt?: unknown;
-      };
-
-      if (txClaimData.walletCredited === true) {
-        throw new Error('لقد قمت بشحن هذا الكود من قبل في حسابك.');
-      }
-
-      const txRewardPoints = Number(txClaimData.points ?? txVoucherData.points);
-      if (!Number.isFinite(txRewardPoints) || txRewardPoints <= 0) {
-        throw new Error('قيمة النقاط المسجلة لهذا الكود غير صالحة، يرجى مراجعة الإدارة.');
-      }
-
-      const existingRedeemedIds = Array.isArray(txStudent.redeemedCodeIds)
-        ? txStudent.redeemedCodeIds.map((x) => String(x))
-        : [];
-      if (existingRedeemedIds.includes(cleanCode)) {
-        throw new Error('لقد قمت بشحن هذا الكود من قبل في حسابك.');
-      }
-      if (existingRedeemedIds.length >= 500) {
-        throw new Error('وصل سجل الأكواد المشحونة للحد الأقصى في حسابك.');
-      }
-      const nextRedeemedCodeIds = [...existingRedeemedIds, cleanCode];
-
-      const txRawPoints = Number(txStudent.points);
-      const txCurPoints = Number.isFinite(txRawPoints) && txRawPoints >= 0 ? txRawPoints : 0;
-      const newBalance = txCurPoints + txRewardPoints;
-
-      const historyEntry: PointsHistoryEntry = stripUndefinedDeep({
-        id: `pt-${Date.now()}`,
-        type: 'redeem',
-        title: txVoucherData.label ? `شحن كود (${txVoucherData.label})` : `شحن كود: ${cleanCode}`,
-        delta: txRewardPoints,
-        code: cleanCode,
-        date: new Date().toISOString().split('T')[0],
-      });
-      const existingHistory = Array.isArray(txStudent.pointsHistory)
-        ? txStudent.pointsHistory
-            .map((entry) => stripUndefinedDeep(entry))
-            .filter((entry) => isPlainObject(entry))
-        : [];
-      const nextHistory = [historyEntry, ...existingHistory].slice(0, 50);
-
-      const studentUpdate: Record<string, any> = {
-        points: newBalance,
-        lastRedeemedCode: cleanCode,
-        redeemedCodeIds: nextRedeemedCodeIds,
-        pointsHistory: nextHistory,
-        updatedAt: serverTimestamp(),
-      };
-      if (txStudent.uid !== uid) {
-        studentUpdate.uid = uid;
-      }
-      if (typeof txStudent.phone !== 'string') {
-        studentUpdate.phone = String(student.phone || '').slice(0, 50);
-      }
-      if (typeof txStudent.profileCompleted !== 'boolean') {
-        studentUpdate.profileCompleted = Boolean(student.profileCompleted);
-      }
-      if (isMissingOrEmpty(txStudent.createdAt)) {
-        studentUpdate.createdAt = serverTimestamp();
-      }
-
-      tx.update(studentRef, studentUpdate);
-
-      return {
-        pointsAdded: txRewardPoints,
-        newBalance,
-        code: cleanCode,
-        updatedStudent: {
-          ...txStudent,
-          id: uid,
-          points: newBalance,
-          lastRedeemedCode: cleanCode,
-          redeemedCodeIds: nextRedeemedCodeIds,
-          pointsHistory: nextHistory,
-        },
-      };
+    stepState.step = 'step3_creditWallet';
+    const creditPayload: VoucherCreditDoc = {
+      uid,
+      code: cleanCode,
+      ...(cleanLabel ? { label: cleanLabel } : {}),
+      points: rewardPoints,
+      date: todayDate,
+    };
+    const creditBatch = writeBatch(db);
+    creditBatch.set(creditRef, {
+      ...creditPayload,
+      creditedAt: serverTimestamp(),
     });
+    creditBatch.update(claimRef, { walletCredited: true });
+    await creditBatch.commit();
 
-    // Step 3B: Mark voucher claim receipt as walletCredited = true
-    stepState.step = 'step3b_lockClaim';
-    await updateDoc(claimRef, { walletCredited: true }).catch((lockErr) => {
-      console.warn('Voucher claim lock skipped:', lockErr?.message || lockErr);
-    });
+    const nextLedger: StudentPointsLedger = {
+      ...existingLedger,
+      credits: [...existingLedger.credits.filter((c) => c.code !== cleanCode), creditPayload],
+    };
+    const nextStudentState = reconcileStudentWithLedger(
+      { ...rawStudentData, id: uid },
+      nextLedger
+    );
 
-    return step3Result;
+    return {
+      pointsAdded: rewardPoints,
+      newBalance: nextStudentState.points || 0,
+      code: cleanCode,
+      updatedStudent: nextStudentState,
+    };
   };
 
   try {
     return await executeRedemption();
   } catch (err: any) {
     const details = extractFirestoreErrorDetails(err);
-    if (details.isPermissionDenied || details.isUnauthenticated) {
+    if (details.isUnauthenticated) {
       try {
-        try {
-          await reload(fbUser);
-        } catch {}
         await fbUser.getIdToken(true);
         return await executeRedemption();
       } catch (retryErr: any) {
-        const retryDetails = extractFirestoreErrorDetails(retryErr);
-        if (retryDetails.isPermissionDenied || retryDetails.isUnauthenticated) {
-          const currentStep = stepState.step;
-          const failingPath =
-            currentStep === 'step3a_creditStudent'
-              ? `students/${fbUser.uid}`
-              : currentStep === 'step2_incrementCode'
-                ? `voucherCodes/${cleanCode}`
-                : `voucherCodes/${cleanCode}/claims/${fbUser.uid}`;
-          const diagContext = `[${currentStep} | ${diagMeta.role || student.role} | ${diagMeta.approvalStatus || 'unknown'}]`;
-          try {
-            const enrichedErr = new Error(
-              `${retryDetails.rawMessage || 'Missing or insufficient permissions.'} ${diagContext}`
-            );
-            handleFirestoreError(enrichedErr, OperationType.WRITE, failingPath);
-          } catch {}
-
-          if (diagMeta.approvalStatus === 'pending') {
-            throw new Error(
-              'حسابك لا يزال بانتظار موافقة الإدارة في السحابة قبل التمكن من شحن الأكواد.'
-            );
-          }
-          throw new Error(
-            `تعذر تفعيل الكود بسبب صلاحيات الحساب السحابية. تأكد من موافقة الإدارة على حسابك أو أعد تسجيل الدخول ثم حاول مرة أخرى. [${currentStep}]`
-          );
-        }
-        throw retryErr;
+        err = retryErr;
       }
+    }
+
+    const finalDetails = extractFirestoreErrorDetails(err);
+    if (finalDetails.isPermissionDenied || finalDetails.isUnauthenticated) {
+      const currentStep = stepState.step;
+      const failingPath =
+        currentStep === 'step3_creditWallet'
+          ? `students/${fbUser.uid}/voucherCredits/${cleanCode}`
+          : currentStep === 'step2_incrementCode'
+            ? `voucherCodes/${cleanCode}`
+            : `voucherCodes/${cleanCode}/claims/${fbUser.uid}`;
+      const diagContext = `[${currentStep} | ${diagMeta.role || student.role} | ${diagMeta.approvalStatus || 'unknown'}]`;
+      try {
+        const enrichedErr = new Error(
+          `${finalDetails.rawMessage || 'Missing or insufficient permissions.'} ${diagContext}`
+        );
+        handleFirestoreError(enrichedErr, OperationType.WRITE, failingPath);
+      } catch {}
+
+      throw new Error(
+        `تعذر تفعيل الكود بسبب صلاحيات الحساب السحابية. تأكد من عدم حظر الحساب أو أعد تسجيل الدخول ثم حاول مرة أخرى. [${currentStep}]`
+      );
     }
     throw err;
   }
@@ -2189,58 +2263,53 @@ export async function unlockLectureWithPoints(
 
   const uid = await ensureStudentCloudDocExists(student);
   const studentRef = doc(db, 'students', uid);
+  const spendRef = doc(db, 'students', uid, 'unlockedLectures', lecture.id);
 
-  return await runTransaction(db, async (tx) => {
-    const studentSnap = await tx.get(studentRef);
-    if (!studentSnap.exists()) {
-      throw new Error('تعذر الوصول لبيانات المحفظة السحابية.');
-    }
+  const [studentSnap, existingLedger] = await Promise.all([
+    getDocFromServer(studentRef).catch(() => getDoc(studentRef)),
+    fetchStudentPointsLedger(uid),
+  ]);
+  if (!studentSnap.exists()) {
+    throw new Error('تعذر الوصول لبيانات المحفظة السحابية.');
+  }
 
-    const currentStudent = studentSnap.data() as UserProfile & { createdAt?: unknown };
-    const unlockedIds = currentStudent.unlockedLectureIds || [];
-    if (unlockedIds.includes(lecture.id)) {
-      return { ...currentStudent, id: uid };
-    }
+  const rawStudent = studentSnap.data() as UserProfile & { createdAt?: unknown };
+  const liveStudent = reconcileStudentWithLedger({ ...rawStudent, id: uid }, existingLedger);
 
-    const currentPoints = Number(currentStudent.points) || 0;
-    if (currentPoints < cost) {
-      throw new Error(
-        `رصيدك الحالي (${currentPoints} نقطة) غير كافٍ — مطلوب ${cost} نقطة لفتح هذه المحاضرة.`
-      );
-    }
+  if ((liveStudent.unlockedLectureIds || []).includes(lecture.id)) {
+    return liveStudent;
+  }
 
-    const newBalance = currentPoints - cost;
-    const nextUnlocked = Array.from(new Set([...unlockedIds, lecture.id])).slice(0, 500);
-    const entry: PointsHistoryEntry = {
-      id: `pt-${Date.now()}`,
-      type: 'unlock_lecture',
-      title: `فتح محاضرة: ${lecture.title}`,
-      delta: -cost,
-      date: new Date().toISOString().split('T')[0],
-    };
-    const nextHistory = [entry, ...(currentStudent.pointsHistory || [])].slice(0, 50);
+  const currentPoints = Number(liveStudent.points) || 0;
+  if (currentPoints < cost) {
+    throw new Error(
+      `رصيدك الحالي (${currentPoints} نقطة) غير كافٍ — مطلوب ${cost} نقطة لفتح هذه المحاضرة.`
+    );
+  }
 
-    const payload: Record<string, any> = {
-      points: newBalance,
-      unlockedLectureIds: nextUnlocked,
-      pointsHistory: nextHistory,
-      lastSpendTargetType: 'lecture',
-      lastSpendTargetId: lecture.id,
-      updatedAt: serverTimestamp(),
-    };
-    if (!currentStudent.createdAt) {
-      payload.createdAt = serverTimestamp();
-    }
-    tx.update(studentRef, payload);
+  const todayDate = new Date().toISOString().split('T')[0];
+  const spendPayload: StudentSpendReceiptDoc = {
+    uid,
+    targetType: 'lecture',
+    targetId: lecture.id,
+    title: String(lecture.title || 'محاضرة').trim().slice(0, 300) || 'محاضرة',
+    pointsCost: cost,
+    date: todayDate,
+  };
 
-    return {
-      ...currentStudent,
-      id: uid,
-      points: newBalance,
-      unlockedLectureIds: nextUnlocked,
-      pointsHistory: nextHistory,
-    };
+  await setDoc(spendRef, {
+    ...spendPayload,
+    spentAt: serverTimestamp(),
   });
+
+  const nextLedger: StudentPointsLedger = {
+    ...existingLedger,
+    unlockedLectures: [
+      ...existingLedger.unlockedLectures.filter((x) => x.targetId !== lecture.id),
+      spendPayload,
+    ],
+  };
+  return reconcileStudentWithLedger({ ...rawStudent, id: uid }, nextLedger);
 }
 
 export async function unlockAttachmentWithPoints(
@@ -2255,58 +2324,53 @@ export async function unlockAttachmentWithPoints(
 
   const uid = await ensureStudentCloudDocExists(student);
   const studentRef = doc(db, 'students', uid);
+  const spendRef = doc(db, 'students', uid, 'unlockedAttachments', file.id);
 
-  return await runTransaction(db, async (tx) => {
-    const studentSnap = await tx.get(studentRef);
-    if (!studentSnap.exists()) {
-      throw new Error('تعذر الوصول لبيانات المحفظة السحابية.');
-    }
+  const [studentSnap, existingLedger] = await Promise.all([
+    getDocFromServer(studentRef).catch(() => getDoc(studentRef)),
+    fetchStudentPointsLedger(uid),
+  ]);
+  if (!studentSnap.exists()) {
+    throw new Error('تعذر الوصول لبيانات المحفظة السحابية.');
+  }
 
-    const currentStudent = studentSnap.data() as UserProfile & { createdAt?: unknown };
-    const unlockedIds = currentStudent.unlockedAttachmentIds || [];
-    if (unlockedIds.includes(file.id)) {
-      return { ...currentStudent, id: uid };
-    }
+  const rawStudent = studentSnap.data() as UserProfile & { createdAt?: unknown };
+  const liveStudent = reconcileStudentWithLedger({ ...rawStudent, id: uid }, existingLedger);
 
-    const currentPoints = Number(currentStudent.points) || 0;
-    if (currentPoints < cost) {
-      throw new Error(
-        `رصيدك الحالي (${currentPoints} نقطة) غير كافٍ — مطلوب ${cost} نقطة لفتح المذكرة.`
-      );
-    }
+  if ((liveStudent.unlockedAttachmentIds || []).includes(file.id)) {
+    return liveStudent;
+  }
 
-    const newBalance = currentPoints - cost;
-    const nextUnlocked = Array.from(new Set([...unlockedIds, file.id])).slice(0, 500);
-    const entry: PointsHistoryEntry = {
-      id: `pt-${Date.now()}`,
-      type: 'unlock_file',
-      title: `فتح مذكرة: ${file.title}`,
-      delta: -cost,
-      date: new Date().toISOString().split('T')[0],
-    };
-    const nextHistory = [entry, ...(currentStudent.pointsHistory || [])].slice(0, 50);
+  const currentPoints = Number(liveStudent.points) || 0;
+  if (currentPoints < cost) {
+    throw new Error(
+      `رصيدك الحالي (${currentPoints} نقطة) غير كافٍ — مطلوب ${cost} نقطة لفتح المذكرة.`
+    );
+  }
 
-    const payload: Record<string, any> = {
-      points: newBalance,
-      unlockedAttachmentIds: nextUnlocked,
-      pointsHistory: nextHistory,
-      lastSpendTargetType: 'attachment',
-      lastSpendTargetId: file.id,
-      updatedAt: serverTimestamp(),
-    };
-    if (!currentStudent.createdAt) {
-      payload.createdAt = serverTimestamp();
-    }
-    tx.update(studentRef, payload);
+  const todayDate = new Date().toISOString().split('T')[0];
+  const spendPayload: StudentSpendReceiptDoc = {
+    uid,
+    targetType: 'attachment',
+    targetId: file.id,
+    title: String(file.title || 'مذكرة').trim().slice(0, 300) || 'مذكرة',
+    pointsCost: cost,
+    date: todayDate,
+  };
 
-    return {
-      ...currentStudent,
-      id: uid,
-      points: newBalance,
-      unlockedAttachmentIds: nextUnlocked,
-      pointsHistory: nextHistory,
-    };
+  await setDoc(spendRef, {
+    ...spendPayload,
+    spentAt: serverTimestamp(),
   });
+
+  const nextLedger: StudentPointsLedger = {
+    ...existingLedger,
+    unlockedAttachments: [
+      ...existingLedger.unlockedAttachments.filter((x) => x.targetId !== file.id),
+      spendPayload,
+    ],
+  };
+  return reconcileStudentWithLedger({ ...rawStudent, id: uid }, nextLedger);
 }
 
 export async function claimRewardWithPoints(
@@ -2317,58 +2381,235 @@ export async function claimRewardWithPoints(
   const cost = Number.isFinite(rawCost) && rawCost > 0 ? rawCost : 1;
   const uid = await ensureStudentCloudDocExists(student);
   const studentRef = doc(db, 'students', uid);
+  const spendRef = doc(db, 'students', uid, 'claimedRewards', reward.id);
 
-  return await runTransaction(db, async (tx) => {
-    const studentSnap = await tx.get(studentRef);
-    if (!studentSnap.exists()) {
-      throw new Error('تعذر الوصول لبيانات المحفظة السحابية.');
-    }
+  const [studentSnap, existingLedger] = await Promise.all([
+    getDocFromServer(studentRef).catch(() => getDoc(studentRef)),
+    fetchStudentPointsLedger(uid),
+  ]);
+  if (!studentSnap.exists()) {
+    throw new Error('تعذر الوصول لبيانات المحفظة السحابية.');
+  }
 
-    const currentStudent = studentSnap.data() as UserProfile & { createdAt?: unknown };
-    const claimedIds = currentStudent.claimedRewardIds || [];
-    if (claimedIds.includes(reward.id)) {
-      throw new Error('لقد قمت باستبدال هذه المكافأة بالفعل.');
-    }
+  const rawStudent = studentSnap.data() as UserProfile & { createdAt?: unknown };
+  const liveStudent = reconcileStudentWithLedger({ ...rawStudent, id: uid }, existingLedger);
 
-    const currentPoints = Number(currentStudent.points) || 0;
-    if (currentPoints < cost) {
-      throw new Error(
-        `رصيدك الحالي (${currentPoints} نقطة) غير كافٍ — مطلوب ${cost} نقطة للحصول على هذه المكافأة.`
-      );
-    }
+  if ((liveStudent.claimedRewardIds || []).includes(reward.id)) {
+    throw new Error('لقد قمت باستبدال هذه المكافأة بالفعل.');
+  }
 
-    const newBalance = currentPoints - cost;
-    const nextClaimed = Array.from(new Set([...claimedIds, reward.id])).slice(0, 500);
-    const entry: PointsHistoryEntry = {
-      id: `pt-${Date.now()}`,
-      type: 'claim_reward',
-      title: `استبدال مكافأة: ${reward.title}`,
-      delta: -cost,
-      date: new Date().toISOString().split('T')[0],
-    };
-    const nextHistory = [entry, ...(currentStudent.pointsHistory || [])].slice(0, 50);
+  const currentPoints = Number(liveStudent.points) || 0;
+  if (currentPoints < cost) {
+    throw new Error(
+      `رصيدك الحالي (${currentPoints} نقطة) غير كافٍ — مطلوب ${cost} نقطة للحصول على هذه المكافأة.`
+    );
+  }
 
-    const payload: Record<string, any> = {
-      points: newBalance,
-      claimedRewardIds: nextClaimed,
-      pointsHistory: nextHistory,
-      lastSpendTargetType: 'reward',
-      lastSpendTargetId: reward.id,
-      updatedAt: serverTimestamp(),
-    };
-    if (!currentStudent.createdAt) {
-      payload.createdAt = serverTimestamp();
-    }
-    tx.update(studentRef, payload);
+  const todayDate = new Date().toISOString().split('T')[0];
+  const spendPayload: StudentSpendReceiptDoc = {
+    uid,
+    targetType: 'reward',
+    targetId: reward.id,
+    title: String(reward.title || 'مكافأة').trim().slice(0, 300) || 'مكافأة',
+    pointsCost: cost,
+    date: todayDate,
+  };
 
-    return {
-      ...currentStudent,
-      id: uid,
-      points: newBalance,
-      claimedRewardIds: nextClaimed,
-      pointsHistory: nextHistory,
-    };
+  await setDoc(spendRef, {
+    ...spendPayload,
+    spentAt: serverTimestamp(),
   });
+
+  const nextLedger: StudentPointsLedger = {
+    ...existingLedger,
+    claimedRewards: [
+      ...existingLedger.claimedRewards.filter((x) => x.targetId !== reward.id),
+      spendPayload,
+    ],
+  };
+  return reconcileStudentWithLedger({ ...rawStudent, id: uid }, nextLedger);
+}
+
+async function commitBatchedOps(
+  ops: Array<(batch: ReturnType<typeof writeBatch>) => void>
+): Promise<void> {
+  const CHUNK_SIZE = 380;
+  for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+    const batch = writeBatch(db);
+    const chunk = ops.slice(i, i + CHUNK_SIZE);
+    for (const apply of chunk) {
+      apply(batch);
+    }
+    await batch.commit();
+  }
+}
+
+export async function resetAllStudentsPointsAndPermissionsInCloud(): Promise<{
+  studentsResetCount: number;
+  codesResetCount: number;
+  updatedStudents: UserProfile[];
+  updatedCodes: RedeemCode[];
+}> {
+  const path = 'students';
+  try {
+    return await runWithAdminTokenRetry(async () => {
+      const [studentsSnap, vouchersSnap] = await Promise.all([
+        getDocs(collection(db, 'students')),
+        getDocs(collection(db, 'voucherCodes')),
+      ]);
+
+      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+      const updatedStudents: UserProfile[] = [];
+      const updatedCodes: RedeemCode[] = [];
+
+      // Collect all subcollection docs across students and voucherCodes in parallel
+      const studentSubSnaps = await Promise.all(
+        studentsSnap.docs.map(async (sDoc) => {
+          const [vc, ul, ua, cr] = await Promise.all([
+            getDocs(collection(db, 'students', sDoc.id, 'voucherCredits')).catch(() => null),
+            getDocs(collection(db, 'students', sDoc.id, 'unlockedLectures')).catch(() => null),
+            getDocs(collection(db, 'students', sDoc.id, 'unlockedAttachments')).catch(() => null),
+            getDocs(collection(db, 'students', sDoc.id, 'claimedRewards')).catch(() => null),
+          ]);
+          return [vc, ul, ua, cr];
+        })
+      );
+
+      for (const subList of studentSubSnaps) {
+        for (const subSnap of subList) {
+          if (!subSnap) continue;
+          for (const d of subSnap.docs) {
+            ops.push((b) => b.delete(d.ref));
+          }
+        }
+      }
+
+      const voucherClaimsSnaps = await Promise.all(
+        vouchersSnap.docs.map((vDoc) =>
+          getDocs(collection(db, 'voucherCodes', vDoc.id, 'claims')).catch(() => null)
+        )
+      );
+
+      for (const claimsSnap of voucherClaimsSnaps) {
+        if (!claimsSnap) continue;
+        for (const d of claimsSnap.docs) {
+          ops.push((b) => b.delete(d.ref));
+        }
+      }
+
+      for (const sDoc of studentsSnap.docs) {
+        const d = sDoc.data() as Record<string, any>;
+        const cleanDoc = stripUndefinedDeep({
+          id: sDoc.id,
+          uid: String(d.uid || sDoc.id).trim().slice(0, 128) || sDoc.id,
+          name: String(d.name || 'طالب منصة').trim().slice(0, 200) || 'طالب منصة',
+          email:
+            typeof d.email === 'string' && d.email.trim()
+              ? d.email.trim().slice(0, 200)
+              : undefined,
+          role: d.role === 'teacher' ? 'teacher' : 'student',
+          grade: sanitizeGradeId(d.grade, 'third'),
+          phone: String(d.phone || '').trim().slice(0, 50),
+          parentPhone:
+            typeof d.parentPhone === 'string' && d.parentPhone.trim()
+              ? d.parentPhone.trim().slice(0, 50)
+              : undefined,
+          governorate:
+            typeof d.governorate === 'string' && d.governorate.trim()
+              ? d.governorate.trim().slice(0, 150)
+              : undefined,
+          avatarUrl:
+            typeof d.avatarUrl === 'string' && d.avatarUrl.trim()
+              ? d.avatarUrl.trim().slice(0, 2000)
+              : undefined,
+          score: Number.isFinite(Number(d.score)) ? Number(d.score) : 0,
+          profileCompleted: Boolean(d.profileCompleted),
+          watchedLectureIds: Array.isArray(d.watchedLectureIds)
+            ? d.watchedLectureIds.map((x: unknown) => String(x)).filter(Boolean).slice(0, 500)
+            : [],
+          passedQuizIds: Array.isArray(d.passedQuizIds)
+            ? d.passedQuizIds.map((x: unknown) => String(x)).filter(Boolean).slice(0, 500)
+            : [],
+          quizScores: isPlainObject(d.quizScores) ? stripUndefinedDeep(d.quizScores) : {},
+          cancelledQuizIds: Array.isArray(d.cancelledQuizIds)
+            ? d.cancelledQuizIds.map((x: unknown) => String(x)).filter(Boolean).slice(0, 200)
+            : undefined,
+          quizViolations: isPlainObject(d.quizViolations)
+            ? stripUndefinedDeep(d.quizViolations)
+            : undefined,
+          joinedAt: String(d.joinedAt || new Date().toISOString().split('T')[0]).slice(0, 50),
+          points: 0,
+          unlockedLectureIds: [],
+          unlockedAttachmentIds: [],
+          claimedRewardIds: [],
+          redeemedCodeIds: [],
+          pointsHistory: [],
+          isBlocked: false,
+          approvalStatus: 'approved',
+        });
+
+        ops.push((b) =>
+          b.set(sDoc.ref, {
+            ...cleanDoc,
+            createdAt: d.createdAt || serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+        updatedStudents.push(cleanDoc as UserProfile);
+      }
+
+      for (const vDoc of vouchersSnap.docs) {
+        const d = vDoc.data() as Record<string, any>;
+        const cleanCode = normalizeRedeemCodeInput(d.code || vDoc.id) || vDoc.id;
+        const preservedId =
+          typeof d.id === 'string' && /^[a-zA-Z0-9_\-]+$/.test(d.id) && d.id.length <= 64
+            ? d.id
+            : vDoc.id;
+        const preservedCode =
+          typeof d.code === 'string' && /^[a-zA-Z0-9_\-]+$/.test(d.code) && d.code.length <= 64
+            ? d.code
+            : cleanCode;
+        const cleanVoucher = stripUndefinedDeep({
+          id: preservedId,
+          code: preservedCode,
+          points: Math.max(1, Math.min(100000, Math.round(Number(d.points) || 10))),
+          maxUses: Math.max(1, Math.min(100000, Math.round(Number(d.maxUses) || 1))),
+          usedCount: 0,
+          active: Boolean(d.active),
+          label:
+            typeof d.label === 'string' && d.label.trim()
+              ? d.label.trim().slice(0, 150)
+              : undefined,
+          createdBy:
+            typeof d.createdBy === 'string' && d.createdBy.trim()
+              ? d.createdBy.trim().slice(0, 150)
+              : String(auth.currentUser?.email || 'admin').slice(0, 150),
+          createdAtDate: String(
+            d.createdAtDate || new Date().toISOString().split('T')[0]
+          ).slice(0, 50),
+        });
+        ops.push((b) =>
+          b.set(vDoc.ref, {
+            ...cleanVoucher,
+            createdAt: d.createdAt || serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+        updatedCodes.push(cleanVoucher as RedeemCode);
+      }
+
+      await commitBatchedOps(ops);
+
+      return {
+        studentsResetCount: updatedStudents.length,
+        codesResetCount: updatedCodes.length,
+        updatedStudents,
+        updatedCodes,
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
 }
 
 // ==========================================

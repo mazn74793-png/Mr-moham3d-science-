@@ -15,6 +15,8 @@ import {
   FileText,
   Edit3,
   X,
+  RotateCcw,
+  ShieldCheck,
 } from 'lucide-react';
 import { AttachmentFile, Lecture, PointReward, RedeemCode } from '../../types';
 import { GradeItem, getGradeDisplayName } from '../../types/siteConfig';
@@ -32,6 +34,10 @@ interface PointsCodesTabProps {
   onDeleteRedeemCode: (codeId: string) => Promise<boolean> | boolean;
   onSaveReward: (reward: PointReward) => Promise<boolean> | boolean;
   onDeleteReward: (rewardId: string) => Promise<boolean> | boolean;
+  onResetAllPointsAndPermissions?: () => Promise<{
+    studentsResetCount: number;
+    codesResetCount: number;
+  } | null>;
 }
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -54,6 +60,7 @@ export const PointsCodesTab: React.FC<PointsCodesTabProps> = ({
   onDeleteRedeemCode,
   onSaveReward,
   onDeleteReward,
+  onResetAllPointsAndPermissions,
 }) => {
   // Code generator mode: single vs batch
   const [genMode, setGenMode] = useState<'single' | 'batch'>('single');
@@ -82,11 +89,35 @@ export const PointsCodesTab: React.FC<PointsCodesTabProps> = ({
   const [copiedAll, setCopiedAll] = useState(false);
   const [confirmDeleteCode, setConfirmDeleteCode] = useState<string | null>(null);
   const [confirmDeleteReward, setConfirmDeleteReward] = useState<string | null>(null);
+  const [confirmBulkReset, setConfirmBulkReset] = useState(false);
+  const [runningBulkReset, setRunningBulkReset] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const showToast = (type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
-    window.setTimeout(() => setFeedback(null), 4000);
+    window.setTimeout(() => setFeedback(null), 5000);
+  };
+
+  const handleConfirmBulkReset = async () => {
+    if (!onResetAllPointsAndPermissions || runningBulkReset) return;
+    setRunningBulkReset(true);
+    try {
+      const res = await onResetAllPointsAndPermissions();
+      if (res) {
+        setConfirmBulkReset(false);
+        showToast(
+          'success',
+          `تم تصفير نقاط ${res.studentsResetCount} طالب إلى 0 وتصفير ${res.codesResetCount} كود شحن وتفعيل صلاحيات جميع الحسابات بنجاح!`
+        );
+      } else {
+        showToast(
+          'error',
+          getLastCloudWriteError() || 'تعذر تنفيذ التصفير الشامل، تأكد من صلاحيات المشرف واتصال السحابة.'
+        );
+      }
+    } finally {
+      setRunningBulkReset(false);
+    }
   };
 
   const handleCreateCodes = async (e: React.FormEvent) => {
@@ -275,6 +306,66 @@ export const PointsCodesTab: React.FC<PointsCodesTabProps> = ({
             <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
           )}
           <span>{feedback.text}</span>
+        </div>
+      )}
+
+      {/* 0. BULK RESET ALL POINTS & OPEN PERMISSIONS */}
+      {onResetAllPointsAndPermissions && (
+        <div className="bg-amber-50/90 dark:bg-amber-950/30 rounded-3xl p-5 sm:p-6 border-2 border-amber-300/80 dark:border-amber-700/80 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-amber-500 text-slate-950 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base sm:text-lg font-extrabold font-kufi text-slate-900 dark:text-white">
+                  تصفير نقاط جميع الطلاب وتفعيل صلاحياتهم بالكامل
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  يصفّر رصيد النقاط وسجلات الشحن والاستبدال لجميع الطلاب إلى (0)، ويعيد عداد استخدام الأكواد إلى الصفر، ويفعّل صلاحيات جميع الحسابات تلقائياً.
+                </p>
+              </div>
+            </div>
+
+            {!confirmBulkReset && (
+              <button
+                type="button"
+                disabled={runningBulkReset}
+                onClick={() => setConfirmBulkReset(true)}
+                className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer shrink-0 shadow-sm disabled:opacity-50"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>تصفير نقاط جميع الطلاب وتفعيل صلاحياتهم</span>
+              </button>
+            )}
+          </div>
+
+          {confirmBulkReset && (
+            <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs sm:text-sm font-bold text-rose-700 dark:text-rose-300">
+                هل أنت متأكد؟ سيتم تصفير نقاط ومقتنيات النقاط لجميع الطلاب، ومسح سجل استخدامات الأكواد، وتفعيل صلاحية الدخول والشحن للجميع الآن.
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={runningBulkReset}
+                  onClick={handleConfirmBulkReset}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{runningBulkReset ? 'جاري التنفيذ...' : 'نعم، نفّذ التصفير والتفعيل'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={runningBulkReset}
+                  onClick={() => setConfirmBulkReset(false)}
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

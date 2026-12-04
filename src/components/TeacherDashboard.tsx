@@ -79,6 +79,10 @@ interface TeacherDashboardProps {
   onBackToHome: () => void;
   onOpenStudentPortal: () => void;
   onResetAllData?: () => Promise<boolean> | boolean | void;
+  onResetAllPointsAndPermissions?: () => Promise<{
+    studentsResetCount: number;
+    codesResetCount: number;
+  } | null>;
   redeemCodes?: RedeemCode[];
   rewards?: PointReward[];
   onCreateRedeemCode?: (code: RedeemCode) => Promise<boolean>;
@@ -144,6 +148,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   onBackToHome,
   onOpenStudentPortal,
   onResetAllData,
+  onResetAllPointsAndPermissions,
   redeemCodes = [],
   rewards = [],
   onCreateRedeemCode,
@@ -1016,6 +1021,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                   setResetConfirmOpen(true);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
+                onResetAllPointsAndPermissions={onResetAllPointsAndPermissions}
               />
             </div>
           )}
@@ -1070,6 +1076,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                 studentsSyncError={studentsSyncError}
                 studentsLoading={studentsLoading}
                 onRetryCloudSync={onRetryCloudSync}
+                onResetAllPointsAndPermissions={onResetAllPointsAndPermissions}
               />
             </div>
           )}
@@ -1194,6 +1201,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
               }
               onSaveReward={async (r) => (onSaveReward ? await onSaveReward(r) : false)}
               onDeleteReward={async (id) => (onDeleteReward ? await onDeleteReward(id) : false)}
+              onResetAllPointsAndPermissions={onResetAllPointsAndPermissions}
             />
           )}
 

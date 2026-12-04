@@ -29,6 +29,10 @@ interface TeacherReportsManagerProps {
   studentsSyncError?: string | null;
   studentsLoading?: boolean;
   onRetryCloudSync?: () => Promise<void> | void;
+  onResetAllPointsAndPermissions?: () => Promise<{
+    studentsResetCount: number;
+    codesResetCount: number;
+  } | null>;
 }
 
 export const TeacherReportsManager: React.FC<TeacherReportsManagerProps> = ({
@@ -43,10 +47,13 @@ export const TeacherReportsManager: React.FC<TeacherReportsManagerProps> = ({
   studentsSyncError = null,
   studentsLoading = false,
   onRetryCloudSync,
+  onResetAllPointsAndPermissions,
 }) => {
   const [retryingSync, setRetryingSync] = useState(false);
   const [savingAction, setSavingAction] = useState(false);
   const [showAllPendingPreview, setShowAllPendingPreview] = useState(false);
+  const [confirmBulkReset, setConfirmBulkReset] = useState(false);
+  const [runningBulkReset, setRunningBulkReset] = useState(false);
 
   const handleRetrySyncClick = async () => {
     if (!onRetryCloudSync || retryingSync) return;
@@ -55,6 +62,28 @@ export const TeacherReportsManager: React.FC<TeacherReportsManagerProps> = ({
       await onRetryCloudSync();
     } finally {
       setRetryingSync(false);
+    }
+  };
+
+  const handleConfirmBulkReset = async () => {
+    if (!onResetAllPointsAndPermissions || runningBulkReset) return;
+    setRunningBulkReset(true);
+    try {
+      const res = await onResetAllPointsAndPermissions();
+      if (res) {
+        setConfirmBulkReset(false);
+        showFeedback(
+          `تم تصفير نقاط ${res.studentsResetCount} طالب إلى 0 وتصفير ${res.codesResetCount} كود شحن وتفعيل صلاحيات جميع الحسابات بنجاح!`,
+          'success'
+        );
+      } else {
+        showFeedback(
+          getLastCloudWriteError() || 'تعذر تنفيذ التصفير الشامل، راجع صلاحيات الجلسة.',
+          'error'
+        );
+      }
+    } finally {
+      setRunningBulkReset(false);
     }
   };
   const resolvedGrades = useMemo(
@@ -690,6 +719,18 @@ ${isAttending ? 'نشكر الطالب على اجتهاده ونتمنى له �
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onResetAllPointsAndPermissions && !confirmBulkReset && (
+            <button
+              type="button"
+              disabled={runningBulkReset}
+              onClick={() => setConfirmBulkReset(true)}
+              className="px-3.5 py-2.5 rounded-xl font-bold text-xs text-rose-700 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 dark:hover:bg-rose-900/60 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>تصفير جميع النقاط وتفعيل الصلاحيات</span>
+            </button>
+          )}
+
           {onRetryCloudSync && (
             <button
               type="button"
@@ -713,6 +754,37 @@ ${isAttending ? 'نشكر الطالب على اجتهاده ونتمنى له �
           )}
         </div>
       </div>
+
+      {/* Inline Bulk Reset Confirmation Banner */}
+      {confirmBulkReset && onResetAllPointsAndPermissions && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border-2 border-rose-300 dark:border-rose-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs sm:text-sm font-bold text-rose-800 dark:text-rose-200">
+            <ShieldCheck className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <span>
+              تأكيد العملية: سيتم تصفير رصيد النقاط ومقتنيات النقاط لجميع الطلاب إلى (0)، ومسح عداد الأكواد، وفك الحظر والموافقة وتفعيل صلاحيات جميع الطلاب الآن.
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={runningBulkReset}
+              onClick={handleConfirmBulkReset}
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>{runningBulkReset ? 'جاري التنفيذ...' : 'نعم، صفّر النقاط وفعّل الكل'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={runningBulkReset}
+              onClick={() => setConfirmBulkReset(false)}
+              className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+            >
+              إلغاء
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* PENDING APPROVAL QUEUE */}
       {pendingStudents.length > 0 && (

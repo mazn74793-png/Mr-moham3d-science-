@@ -79,10 +79,17 @@ service cloud.firestore {
 
     function isStudentEligibleForActiveAccess() {
       return !('approvalStatus' in existing()) ||
-        existing().approvalStatus == null ||
-        existing().approvalStatus == '' ||
-        existing().approvalStatus == 'approved' ||
-        (existing().approvalStatus == 'pending' && isAutoApproveEnabled());
+        existing().approvalStatus != 'rejected';
+    }
+
+    function isStudentDocActive(studentData) {
+      return (!('isBlocked' in studentData) || studentData.isBlocked != true) &&
+        (!('approvalStatus' in studentData) || studentData.approvalStatus != 'rejected');
+    }
+
+    function studentDocIsNotBlockedOrRejected(studentId) {
+      return !exists(/databases/$(database)/documents/students/$(studentId)) ||
+        isStudentDocActive(get(/databases/$(database)/documents/students/$(studentId)).data);
     }
 
     function isValidCreatedAtOnUpdate() {
@@ -330,6 +337,27 @@ service cloud.firestore {
         data.walletCredited is bool;
     }
 
+    function isValidVoucherCredit(data, codeId, studentId) {
+      return data.keys().hasAll(['uid', 'code', 'points', 'date', 'creditedAt']) &&
+        data.keys().hasOnly(['uid', 'code', 'label', 'points', 'date', 'creditedAt']) &&
+        data.uid is string && data.uid == studentId && data.uid.size() <= 128 &&
+        data.code is string && data.code == codeId && data.code.size() <= 64 &&
+        (!('label' in data) || (data.label is string && data.label.size() <= 150)) &&
+        data.points is number && data.points > 0 && data.points <= 100000 &&
+        data.date is string && data.date.size() <= 50;
+    }
+
+    function isValidStudentSpendReceipt(data, expectedType, targetId, studentId) {
+      return data.keys().hasAll(['uid', 'targetType', 'targetId', 'title', 'pointsCost', 'date', 'spentAt']) &&
+        data.keys().hasOnly(['uid', 'targetType', 'targetId', 'title', 'pointsCost', 'date', 'spentAt']) &&
+        data.uid is string && data.uid == studentId && data.uid.size() <= 128 &&
+        data.targetType == expectedType &&
+        data.targetId is string && data.targetId == targetId && data.targetId.size() <= 128 &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 300 &&
+        data.pointsCost is number && data.pointsCost > 0 && data.pointsCost <= 100000 &&
+        data.date is string && data.date.size() <= 50;
+    }
+
     function isValidClaimAgainstVoucher(incomingData, voucherDoc) {
       return 'active' in voucherDoc &&
         voucherDoc.active == true &&
@@ -344,7 +372,7 @@ service cloud.firestore {
         incomingData.points == voucherDoc.points;
     }
 
-    function isValidVoucherClaimForStudentCredit(incomingData, existingData, claimDoc) {
+    function isClaimReadyForCredit(incomingData, claimDoc) {
       return 'usedCountApplied' in claimDoc &&
         claimDoc.usedCountApplied == true &&
         'walletCredited' in claimDoc &&
@@ -354,56 +382,16 @@ service cloud.firestore {
         claimDoc.points > 0 &&
         claimDoc.points <= 100000 &&
         'points' in incomingData &&
-        (
-          ((!('points' in existingData) || existingData.points == null || !(existingData.points is number)) && incomingData.points == claimDoc.points) ||
-          ('points' in existingData && existingData.points is number && incomingData.points == existingData.points + claimDoc.points)
-        );
+        incomingData.points == claimDoc.points;
     }
 
-    function isValidStudentVoucherCredit(incomingData, existingData) {
-      return exists(/databases/$(database)/documents/voucherCodes/$(request.resource.data.lastRedeemedCode)/claims/$(request.auth.uid)) &&
-        isValidVoucherClaimForStudentCredit(
-          incomingData,
-          existingData,
-          get(/databases/$(database)/documents/voucherCodes/$(request.resource.data.lastRedeemedCode)/claims/$(request.auth.uid)).data
-        );
-    }
-
-    function isValidStudentSpend(incomingData, existingData, itemData, requireActive) {
-      return (!requireActive || ('active' in itemData && itemData.active == true)) &&
-        'pointsCost' in itemData &&
-        itemData.pointsCost is number &&
-        itemData.pointsCost > 0 &&
-        'points' in incomingData &&
-        incomingData.points == existingData.points - itemData.pointsCost;
-    }
-
-    function isValidStudentSpendForTarget(targetType, targetId, incomingData, existingData) {
-      return (
-        targetType == 'lecture' &&
-        isValidStudentSpend(
-          incomingData,
-          existingData,
-          get(/databases/$(database)/documents/lectures/$(targetId)).data,
-          false
-        )
-      ) || (
-        targetType == 'attachment' &&
-        isValidStudentSpend(
-          incomingData,
-          existingData,
-          get(/databases/$(database)/documents/attachments/$(targetId)).data,
-          false
-        )
-      ) || (
-        targetType == 'reward' &&
-        isValidStudentSpend(
-          incomingData,
-          existingData,
-          get(/databases/$(database)/documents/rewards/$(targetId)).data,
-          true
-        )
-      );
+    function isSpendReceiptMatchingDoc(incomingData, targetDoc, requireActive) {
+      return (!requireActive || ('active' in targetDoc && targetDoc.active == true)) &&
+        'pointsCost' in targetDoc &&
+        targetDoc.pointsCost is number &&
+        targetDoc.pointsCost > 0 &&
+        'pointsCost' in incomingData &&
+        incomingData.pointsCost == targetDoc.pointsCost;
     }
 
     function isValidPointReward(data) {
@@ -562,6 +550,7 @@ service cloud.firestore {
           incoming().usedCountApplied == false &&
           incoming().walletCredited == false &&
           incoming().claimedAt == request.time &&
+          exists(/databases/$(database)/documents/voucherCodes/$(codeId)) &&
           isValidClaimAgainstVoucher(
             incoming(),
             get(/databases/$(database)/documents/voucherCodes/$(codeId)).data
@@ -607,8 +596,7 @@ service cloud.firestore {
           incoming().uid == request.auth.uid &&
           incoming().role == 'student' &&
           (!('approvalStatus' in incoming()) ||
-            incoming().approvalStatus == 'pending' ||
-            (incoming().approvalStatus == 'approved' && isAutoApproveEnabled())
+            incoming().approvalStatus in ['pending', 'approved']
           ) &&
           (!('points' in incoming()) || incoming().points == 0) &&
           (!('unlockedLectureIds' in incoming()) || incoming().unlockedLectureIds.size() == 0) &&
@@ -643,65 +631,102 @@ service cloud.firestore {
             // Approved or auto-approved non-rejected student operations
             (
               isStudentEligibleForActiveAccess() &&
-              (
-                // Action 1B: Academic Progress / Quiz Results / Anti-Cheat Exam Lock Update
-                isAllowedStudentDiff([
-                  'uid', 'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
-                  'avatarUrl', 'score', 'profileCompleted', 'watchedLectureIds',
-                  'passedQuizIds', 'quizScores', 'cancelledQuizIds', 'quizViolations',
-                  'joinedAt', 'createdAt', 'updatedAt'
-                ]) ||
-                // Action 2: Redeem Code Verified Credit
-                (
-                  isAllowedStudentDiff(['uid', 'phone', 'profileCompleted', 'points', 'lastRedeemedCode', 'redeemedCodeIds', 'pointsHistory', 'createdAt', 'updatedAt']) &&
-                  (!('phone' in existing()) || existing().phone == null || !(existing().phone is string) || incoming().phone == existing().phone) &&
-                  (!('profileCompleted' in existing()) || existing().profileCompleted == null || !(existing().profileCompleted is bool) || incoming().profileCompleted == existing().profileCompleted) &&
-                  'lastRedeemedCode' in incoming() &&
-                  incoming().lastRedeemedCode is string &&
-                  isValidId(incoming().lastRedeemedCode) &&
-                  'redeemedCodeIds' in incoming() &&
-                  incoming().redeemedCodeIds is list &&
-                  incoming().redeemedCodeIds.size() <= 500 &&
-                  incoming().lastRedeemedCode in incoming().redeemedCodeIds &&
-                  (
-                    ((!('redeemedCodeIds' in existing()) || existing().redeemedCodeIds == null || !(existing().redeemedCodeIds is list)) && incoming().redeemedCodeIds.size() == 1) ||
-                    (
-                      'redeemedCodeIds' in existing() &&
-                      existing().redeemedCodeIds is list &&
-                      !(incoming().lastRedeemedCode in existing().redeemedCodeIds) &&
-                      incoming().redeemedCodeIds.size() == existing().redeemedCodeIds.size() + 1 &&
-                      incoming().redeemedCodeIds.hasAll(existing().redeemedCodeIds)
-                    )
-                  ) &&
-                  isValidStudentVoucherCredit(incoming(), existing())
-                ) ||
-                // Action 3: Spend Points to Unlock Lecture, Handout, or Reward
-                (
-                  isAllowedStudentDiff([
-                    'points', 'unlockedLectureIds', 'unlockedAttachmentIds', 'claimedRewardIds',
-                    'pointsHistory', 'lastSpendTargetType', 'lastSpendTargetId', 'createdAt', 'updatedAt'
-                  ]) &&
-                  'points' in existing() &&
-                  existing().points is number &&
-                  incoming().points >= 0 &&
-                  'lastSpendTargetId' in incoming() &&
-                  incoming().lastSpendTargetId is string &&
-                  isValidId(incoming().lastSpendTargetId) &&
-                  'lastSpendTargetType' in incoming() &&
-                  isValidStudentSpendForTarget(
-                    request.resource.data.lastSpendTargetType,
-                    request.resource.data.lastSpendTargetId,
-                    incoming(),
-                    existing()
-                  )
-                )
-              )
+              // Action 1B: Academic Progress / Quiz Results / Anti-Cheat Exam Lock Update
+              isAllowedStudentDiff([
+                'uid', 'name', 'email', 'grade', 'phone', 'parentPhone', 'governorate',
+                'avatarUrl', 'score', 'profileCompleted', 'watchedLectureIds',
+                'passedQuizIds', 'quizScores', 'cancelledQuizIds', 'quizViolations',
+                'joinedAt', 'createdAt', 'updatedAt'
+              ])
             )
           )
         ) ||
         isAdmin()
       ) && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(studentId);
+
+      // URL-wildcard verified Voucher Credit Ledger (immune to request.resource.data path evaluation limits)
+      match /voucherCredits/{codeId} {
+        allow get: if isValidId(studentId) && isValidId(codeId) && (isAdmin() || (isSignedIn() && request.auth.uid == studentId));
+        allow list: if isValidId(studentId) && (isAdmin() || (isSignedIn() && request.auth.uid == studentId));
+        allow create: if isSignedIn() &&
+          isValidId(studentId) &&
+          isValidId(codeId) &&
+          request.auth.uid == studentId &&
+          isValidVoucherCredit(incoming(), codeId, studentId) &&
+          incoming().creditedAt == request.time &&
+          studentDocIsNotBlockedOrRejected(studentId) &&
+          exists(/databases/$(database)/documents/voucherCodes/$(codeId)/claims/$(studentId)) &&
+          isClaimReadyForCredit(
+            incoming(),
+            get(/databases/$(database)/documents/voucherCodes/$(codeId)/claims/$(studentId)).data
+          );
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(studentId) && isValidId(codeId);
+      }
+
+      // URL-wildcard verified Unlocked Lectures Spend Ledger
+      match /unlockedLectures/{lectureId} {
+        allow get: if isValidId(studentId) && isValidId(lectureId) && (isAdmin() || (isSignedIn() && request.auth.uid == studentId));
+        allow list: if isValidId(studentId) && (isAdmin() || (isSignedIn() && request.auth.uid == studentId));
+        allow create: if isSignedIn() &&
+          isValidId(studentId) &&
+          isValidId(lectureId) &&
+          request.auth.uid == studentId &&
+          isValidStudentSpendReceipt(incoming(), 'lecture', lectureId, studentId) &&
+          incoming().spentAt == request.time &&
+          studentDocIsNotBlockedOrRejected(studentId) &&
+          exists(/databases/$(database)/documents/lectures/$(lectureId)) &&
+          isSpendReceiptMatchingDoc(
+            incoming(),
+            get(/databases/$(database)/documents/lectures/$(lectureId)).data,
+            false
+          );
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(studentId) && isValidId(lectureId);
+      }
+
+      // URL-wildcard verified Unlocked Attachments Spend Ledger
+      match /unlockedAttachments/{attachmentId} {
+        allow get: if isValidId(studentId) && isValidId(attachmentId) && (isAdmin() || (isSignedIn() && request.auth.uid == studentId));
+        allow list: if isValidId(studentId) && (isAdmin() || (isSignedIn() && request.auth.uid == studentId));
+        allow create: if isSignedIn() &&
+          isValidId(studentId) &&
+          isValidId(attachmentId) &&
+          request.auth.uid == studentId &&
+          isValidStudentSpendReceipt(incoming(), 'attachment', attachmentId, studentId) &&
+          incoming().spentAt == request.time &&
+          studentDocIsNotBlockedOrRejected(studentId) &&
+          exists(/databases/$(database)/documents/attachments/$(attachmentId)) &&
+          isSpendReceiptMatchingDoc(
+            incoming(),
+            get(/databases/$(database)/documents/attachments/$(attachmentId)).data,
+            false
+          );
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(studentId) && isValidId(attachmentId);
+      }
+
+      // URL-wildcard verified Claimed Rewards Spend Ledger
+      match /claimedRewards/{rewardId} {
+        allow get: if isValidId(studentId) && isValidId(rewardId) && (isAdmin() || (isSignedIn() && request.auth.uid == studentId));
+        allow list: if isValidId(studentId) && (isAdmin() || (isSignedIn() && request.auth.uid == studentId));
+        allow create: if isSignedIn() &&
+          isValidId(studentId) &&
+          isValidId(rewardId) &&
+          request.auth.uid == studentId &&
+          isValidStudentSpendReceipt(incoming(), 'reward', rewardId, studentId) &&
+          incoming().spentAt == request.time &&
+          studentDocIsNotBlockedOrRejected(studentId) &&
+          exists(/databases/$(database)/documents/rewards/$(rewardId)) &&
+          isSpendReceiptMatchingDoc(
+            incoming(),
+            get(/databases/$(database)/documents/rewards/$(rewardId)).data,
+            true
+          );
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(studentId) && isValidId(rewardId);
+      }
     }
 
     // Real-time Exam Security & Anti-Cheat Alerts

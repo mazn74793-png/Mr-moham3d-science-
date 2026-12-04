@@ -182,7 +182,7 @@ export interface PlatformFeatureFlags {
 }
 
 export const DEFAULT_FEATURE_FLAGS: PlatformFeatureFlags = {
-  requireStudentApproval: true,
+  requireStudentApproval: false,
   allowPublicRegistration: true,
   allowGoogleAuth: true,
   allowManualEmailAuth: true,

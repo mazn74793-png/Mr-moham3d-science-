@@ -212,6 +212,35 @@
       },
       "required": ["uid", "studentName", "code", "points", "usedCountApplied", "walletCredited", "claimedAt"]
     },
+    "VoucherCredit": {
+      "title": "VoucherCredit",
+      "description": "Verified voucher credit ledger entry under a student subcollection.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 64 },
+        "label": { "type": "string", "maxLength": 150 },
+        "points": { "type": "number" },
+        "date": { "type": "string", "maxLength": 50 },
+        "creditedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "code", "points", "date", "creditedAt"]
+    },
+    "StudentSpendReceipt": {
+      "title": "StudentSpendReceipt",
+      "description": "Verified point-spend receipt for an unlocked lecture, attachment, or claimed reward.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "targetType": { "type": "string", "enum": ["lecture", "attachment", "reward"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 300 },
+        "pointsCost": { "type": "number" },
+        "date": { "type": "string", "maxLength": 50 },
+        "spentAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "targetType", "targetId", "title", "pointsCost", "date", "spentAt"]
+    },
     "PointReward": {
       "title": "PointReward",
       "description": "Admin-configured custom point reward, perk, badge, or material unlockable by students.",
@@ -301,6 +330,22 @@
     "/students/{studentId}": {
       "schema": { "$ref": "#/entities/StudentProfile" },
       "description": "Private student profiles strictly isolated by owner UID or admin."
+    },
+    "/students/{studentId}/voucherCredits/{codeId}": {
+      "schema": { "$ref": "#/entities/VoucherCredit" },
+      "description": "Per-student verified voucher credit ledger receipts."
+    },
+    "/students/{studentId}/unlockedLectures/{lectureId}": {
+      "schema": { "$ref": "#/entities/StudentSpendReceipt" },
+      "description": "Per-student verified point-unlocked lecture receipts."
+    },
+    "/students/{studentId}/unlockedAttachments/{attachmentId}": {
+      "schema": { "$ref": "#/entities/StudentSpendReceipt" },
+      "description": "Per-student verified point-unlocked attachment receipts."
+    },
+    "/students/{studentId}/claimedRewards/{rewardId}": {
+      "schema": { "$ref": "#/entities/StudentSpendReceipt" },
+      "description": "Per-student verified point-claimed reward receipts."
     },
     "/voucherCodes/{codeId}": {
       "schema": { "$ref": "#/entities/VoucherCode" },

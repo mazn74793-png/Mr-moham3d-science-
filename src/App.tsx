@@ -62,6 +62,14 @@ import {
   unlockLectureWithPoints,
   unlockAttachmentWithPoints,
   claimRewardWithPoints,
+  fetchStudentPointsLedger,
+  reconcileStudentWithLedger,
+  reconcileStudentsListWithLedgers,
+  resetAllStudentsPointsAndPermissionsInCloud,
+  StudentPointsLedger,
+  EMPTY_STUDENT_POINTS_LEDGER,
+  VoucherCreditDoc,
+  StudentSpendReceiptDoc,
   createExamSecurityAlertToCloud,
   updateExamSecurityAlertInCloud,
   deleteExamSecurityAlertFromCloud,
@@ -270,6 +278,8 @@ export default function App() {
   const justSignedInAuthRef = useRef<number>(0);
   const examAlertsHydratedRef = useRef(false);
   const knownExamAlertIdsRef = useRef<Set<string>>(new Set());
+  const rawStudentDocRef = useRef<UserProfile | null>(null);
+  const studentLedgerRef = useRef<StudentPointsLedger>(EMPTY_STUDENT_POINTS_LEDGER);
 
   useEffect(() => {
     return () => {
@@ -430,6 +440,9 @@ export default function App() {
               profileCompleted: isDoneLocally,
             };
           }
+          const resolvedOptimisticFlags = getResolvedFeatureFlags(cfg);
+          const defaultApprovalStatus =
+            isDoneLocally || !resolvedOptimisticFlags.requireStudentApproval ? 'approved' : 'pending';
           return {
             id: fbUser.uid,
             name: fbUser.displayName || email.split('@')[0] || 'طالب منصة',
@@ -442,7 +455,7 @@ export default function App() {
             avatarUrl: fbUser.photoURL || '',
             score: 0,
             profileCompleted: isDoneLocally,
-            approvalStatus: isDoneLocally ? 'approved' : 'pending',
+            approvalStatus: defaultApprovalStatus,
             watchedLectureIds: [],
             passedQuizIds: [],
             quizScores: {},
@@ -479,11 +492,19 @@ export default function App() {
       const hasGoogle = Boolean(fbUser.providerData?.some((p) => p.providerId === 'google.com'));
 
       // 2. Bounded deduplicated background Firestore verification & sync
-      const [adminCfg, cloudStudent] = await Promise.all([
+      const [adminCfg, cloudStudent, cloudLedger] = await Promise.all([
         fbUser.emailVerified || hasGoogle
           ? fetchAdminConfigIfAuthorized(3500)
           : Promise.resolve(null),
         !optimisticAdmin ? getStudentFromCloud(fbUser.uid, 2500) : Promise.resolve(null),
+        !optimisticAdmin
+          ? Promise.race([
+              fetchStudentPointsLedger(fbUser.uid),
+              new Promise<StudentPointsLedger>((resolve) =>
+                window.setTimeout(() => resolve(EMPTY_STUDENT_POINTS_LEDGER), 2500)
+              ),
+            ])
+          : Promise.resolve(EMPTY_STUDENT_POINTS_LEDGER),
       ]);
 
       if (adminCfg) {
@@ -572,15 +593,21 @@ export default function App() {
         }
       } else {
         setCurrentView((v) => (v === 'teacher' ? 'student' : v));
+        studentLedgerRef.current = cloudLedger;
         if (cloudStudent) {
+          rawStudentDocRef.current = cloudStudent;
+          const resolvedCloudFlags = getResolvedFeatureFlags(siteConfigRef.current);
+          const reconciled = reconcileStudentWithLedger(cloudStudent, cloudLedger);
           setCurrentUser({
-            ...cloudStudent,
+            ...reconciled,
             role: 'student',
-            avatarUrl: fbUser.photoURL || cloudStudent.avatarUrl || '',
-            profileCompleted: Boolean(cloudStudent.profileCompleted),
+            avatarUrl: fbUser.photoURL || reconciled.avatarUrl || '',
+            profileCompleted: Boolean(reconciled.profileCompleted),
             approvalStatus:
-              cloudStudent.approvalStatus ??
-              (cloudStudent.profileCompleted ? 'approved' : 'pending'),
+              reconciled.approvalStatus ??
+              (reconciled.profileCompleted || !resolvedCloudFlags.requireStudentApproval
+                ? 'approved'
+                : 'pending'),
           });
         }
       }
@@ -979,6 +1006,13 @@ export default function App() {
               setStudentsSyncError(null);
               const list = snap.docs.map((d) => d.data() as UserProfile);
               setStudents(list);
+              reconcileStudentsListWithLedgers(list)
+                .then((reconciled) => {
+                  if (!cancelled) {
+                    setStudents(reconciled);
+                  }
+                })
+                .catch(() => {});
             },
             (error) => {
               setStudentsLoading(false);
@@ -1079,6 +1113,30 @@ export default function App() {
         unsubscribers.forEach((unsub) => unsub());
       };
     } else {
+      const reconcileCurrentStudentFromRefs = () => {
+        if (isEmailAdmin(activeFbUser.email) || currentUserRef.current?.role === 'teacher') {
+          return;
+        }
+        const base = rawStudentDocRef.current || currentUserRef.current;
+        if (!base) return;
+        const resolvedFlags = getResolvedFeatureFlags(siteConfigRef.current);
+        const reconciled = reconcileStudentWithLedger(base, studentLedgerRef.current);
+        setCurrentUser((prev) => {
+          if (prev?.role === 'teacher') return prev;
+          return {
+            ...reconciled,
+            role: 'student',
+            avatarUrl: prev?.avatarUrl || reconciled.avatarUrl || '',
+            profileCompleted: Boolean(reconciled.profileCompleted),
+            approvalStatus:
+              reconciled.approvalStatus ??
+              (reconciled.profileCompleted || !resolvedFlags.requireStudentApproval
+                ? 'approved'
+                : 'pending'),
+          };
+        });
+      };
+
       const ownStudentQuery = query(
         collection(db, 'students'),
         where('uid', '==', activeFbUser.uid)
@@ -1091,19 +1149,76 @@ export default function App() {
               return;
             }
             if (!snap.empty) {
-              const docData = snap.docs[0].data() as UserProfile;
-              setCurrentUser((prev) => {
-                if (prev?.role === 'teacher') return prev;
-                return {
-                  ...docData,
-                  avatarUrl: prev?.avatarUrl || docData.avatarUrl || '',
-                  profileCompleted: Boolean(docData.profileCompleted),
-                };
-              });
+              rawStudentDocRef.current = snap.docs[0].data() as UserProfile;
+              reconcileCurrentStudentFromRefs();
             }
           },
           (error) => {
             console.warn('Own student listener error:', error.message);
+          }
+        )
+      );
+
+      unsubscribers.push(
+        onSnapshot(
+          collection(db, 'students', activeFbUser.uid, 'voucherCredits'),
+          (snap) => {
+            studentLedgerRef.current = {
+              ...studentLedgerRef.current,
+              credits: snap.docs.map((d) => d.data() as VoucherCreditDoc),
+            };
+            reconcileCurrentStudentFromRefs();
+          },
+          (error) => {
+            console.warn('Voucher credits listener error:', error.message);
+          }
+        )
+      );
+
+      unsubscribers.push(
+        onSnapshot(
+          collection(db, 'students', activeFbUser.uid, 'unlockedLectures'),
+          (snap) => {
+            studentLedgerRef.current = {
+              ...studentLedgerRef.current,
+              unlockedLectures: snap.docs.map((d) => d.data() as StudentSpendReceiptDoc),
+            };
+            reconcileCurrentStudentFromRefs();
+          },
+          (error) => {
+            console.warn('Unlocked lectures ledger listener error:', error.message);
+          }
+        )
+      );
+
+      unsubscribers.push(
+        onSnapshot(
+          collection(db, 'students', activeFbUser.uid, 'unlockedAttachments'),
+          (snap) => {
+            studentLedgerRef.current = {
+              ...studentLedgerRef.current,
+              unlockedAttachments: snap.docs.map((d) => d.data() as StudentSpendReceiptDoc),
+            };
+            reconcileCurrentStudentFromRefs();
+          },
+          (error) => {
+            console.warn('Unlocked attachments ledger listener error:', error.message);
+          }
+        )
+      );
+
+      unsubscribers.push(
+        onSnapshot(
+          collection(db, 'students', activeFbUser.uid, 'claimedRewards'),
+          (snap) => {
+            studentLedgerRef.current = {
+              ...studentLedgerRef.current,
+              claimedRewards: snap.docs.map((d) => d.data() as StudentSpendReceiptDoc),
+            };
+            reconcileCurrentStudentFromRefs();
+          },
+          (error) => {
+            console.warn('Claimed rewards ledger listener error:', error.message);
           }
         )
       );
@@ -1637,9 +1752,25 @@ export default function App() {
           : matched?.approvalStatus ?? sanitizedStudentInput.approvalStatus ?? defaultApprovalStatus,
     };
 
+    rawStudentDocRef.current = finalUser;
     setCurrentUser(finalUser);
     setCurrentView('student');
     localStorage.setItem('mm_last_view', 'student');
+
+    if (fbUser) {
+      fetchStudentPointsLedger(fbUser.uid)
+        .then((ledger) => {
+          studentLedgerRef.current = ledger;
+          const reconciled = reconcileStudentWithLedger(
+            rawStudentDocRef.current || finalUser,
+            ledger
+          );
+          setCurrentUser((prev) =>
+            prev && prev.role !== 'teacher' ? { ...prev, ...reconciled, role: 'student' } : prev
+          );
+        })
+        .catch(() => {});
+    }
 
     if (finalUser.profileCompleted && fbUser) {
       saveStudentToCloud(finalUser, fbUser.uid).catch((err) =>
@@ -1682,6 +1813,8 @@ export default function App() {
       adminEmails: ['mizoo2y2@gmail.com'],
     }));
     setCloudinaryConfig(INITIAL_CLOUDINARY_CONFIG);
+    rawStudentDocRef.current = null;
+    studentLedgerRef.current = EMPTY_STUDENT_POINTS_LEDGER;
     setStudents([]);
     setRedeemCodes([]);
     setExamAlerts([]);
@@ -2056,6 +2189,47 @@ export default function App() {
       );
       throw err;
     }
+  };
+
+  const handleResetAllStudentsPointsAndPermissions = async (): Promise<{
+    studentsResetCount: number;
+    codesResetCount: number;
+  } | null> => {
+    let resetResult: Awaited<ReturnType<typeof resetAllStudentsPointsAndPermissionsInCloud>> | null =
+      null;
+    const ok = await executeAdminCloudWrite(
+      async () => {
+        resetResult = await resetAllStudentsPointsAndPermissionsInCloud();
+        const resolvedFlags = getResolvedFeatureFlags(siteConfigRef.current);
+        if (resolvedFlags.requireStudentApproval) {
+          const updatedSiteConfig: SiteConfig = {
+            ...siteConfigRef.current,
+            featureFlags: {
+              ...resolvedFlags,
+              requireStudentApproval: false,
+            },
+          };
+          await savePublicSiteConfigToCloud(updatedSiteConfig);
+          setSiteConfig(updatedSiteConfig);
+        }
+      },
+      lang === 'en'
+        ? 'All student points reset to 0 and full permissions granted!'
+        : 'تم تصفير نقاط جميع الطلاب وتفعيل صلاحياتهم جميعاً في السحابة بنجاح!'
+    );
+
+    if (ok && resetResult) {
+      const res = resetResult as Awaited<
+        ReturnType<typeof resetAllStudentsPointsAndPermissionsInCloud>
+      >;
+      setStudents(res.updatedStudents);
+      setRedeemCodes(res.updatedCodes);
+      return {
+        studentsResetCount: res.studentsResetCount,
+        codesResetCount: res.codesResetCount,
+      };
+    }
+    return null;
   };
 
   const handleResetAllData = async (): Promise<boolean> => {
@@ -2690,6 +2864,7 @@ export default function App() {
                   handleNavigate('student');
                 }}
                 onResetAllData={handleResetAllData}
+                onResetAllPointsAndPermissions={handleResetAllStudentsPointsAndPermissions}
                 redeemCodes={redeemCodes}
                 rewards={rewards}
                 onCreateRedeemCode={handleCreateRedeemCode}
