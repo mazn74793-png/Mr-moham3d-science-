@@ -332,11 +332,19 @@ export async function uploadMediaFile(
         ? 'image'
         : 'auto';
 
-    // Free Cloudinary rejects raw/PDF/image files >= 10 MB immediately — route straight to parallel chunked server if available
+    // Free Cloudinary rejects raw/PDF/image files >= 10 MB and videos >= 100 MB — route to server if available or fail fast before wasting bandwidth
     if (!isVideo && file.size > CLOUDINARY_FREE_RAW_LIMIT_BYTES) {
       if (await isServerUploadAvailable()) {
         return await uploadChunkedToServer(file, onProgress, 'cloudinary_limit');
       }
+    }
+    if (isVideo && file.size > 100 * 1024 * 1024) {
+      if (await isServerUploadAvailable()) {
+        return await uploadChunkedToServer(file, onProgress, 'cloudinary_limit');
+      }
+      throw new Error(
+        `حجم الفيديو (${formatMB(file.size)} MB) يتجاوز حد خطة Cloudinary المجانية (100 MB). اضغطه ببرنامج HandBrake لأقل من 100 MB أو ضع رابط يوتيوب غير مدرج.`
+      );
     }
 
     const tracker = createSpeedTracker(file.size, onProgress);

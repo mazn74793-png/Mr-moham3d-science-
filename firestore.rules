@@ -479,7 +479,7 @@ service cloud.firestore {
       allow get: if isValidId(lectureId);
       allow list: if resource.data.grade != '';
       allow create: if isAdmin() && isValidId(lectureId) && isValidLecture(incoming()) && incoming().id == lectureId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(lectureId) && isValidLecture(incoming()) && incoming().id == existing().id && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(lectureId) && isValidLecture(incoming()) && incoming().id == lectureId && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(lectureId);
     }
 
@@ -488,7 +488,7 @@ service cloud.firestore {
       allow get: if isValidId(attachmentId);
       allow list: if resource.data.grade != '';
       allow create: if isAdmin() && isValidId(attachmentId) && isValidAttachment(incoming()) && incoming().id == attachmentId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(attachmentId) && isValidAttachment(incoming()) && incoming().id == existing().id && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(attachmentId) && isValidAttachment(incoming()) && incoming().id == attachmentId && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(attachmentId);
     }
 
@@ -497,7 +497,7 @@ service cloud.firestore {
       allow get: if isValidId(quizId);
       allow list: if resource.data.grade != '';
       allow create: if isAdmin() && isValidId(quizId) && isValidQuiz(incoming()) && incoming().id == quizId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(quizId) && isValidQuiz(incoming()) && incoming().id == existing().id && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(quizId) && isValidQuiz(incoming()) && incoming().id == quizId && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(quizId);
     }
 
@@ -506,7 +506,7 @@ service cloud.firestore {
       allow get: if isValidId(rewardId);
       allow list: if resource.data.grade != '';
       allow create: if isAdmin() && isValidId(rewardId) && isValidPointReward(incoming()) && incoming().id == rewardId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(rewardId) && isValidPointReward(incoming()) && incoming().id == existing().id && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(rewardId) && isValidPointReward(incoming()) && incoming().id == rewardId && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(rewardId);
     }
 
@@ -515,7 +515,7 @@ service cloud.firestore {
       allow get: if isValidId(notificationId);
       allow list: if resource.data.grade != '';
       allow create: if isAdmin() && isValidId(notificationId) && isValidNotification(incoming()) && incoming().id == notificationId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(notificationId) && isValidNotification(incoming()) && incoming().id == existing().id && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(notificationId) && isValidNotification(incoming()) && incoming().id == notificationId && isValidCreatedAtOnUpdate() && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(notificationId);
     }
 
@@ -751,7 +751,7 @@ service cloud.firestore {
       allow update: if isAdmin() &&
         isValidId(alertId) &&
         isValidExamAlert(incoming()) &&
-        incoming().id == existing().id &&
+        incoming().id == alertId &&
         incoming().studentUid == existing().studentUid &&
         isValidCreatedAtOnUpdate() &&
         incoming().updatedAt == request.time;

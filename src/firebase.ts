@@ -789,12 +789,15 @@ export async function savePublicSiteConfigToCloud(config: SiteConfig): Promise<v
       delete copy.platformFeatureFlags;
       return copy;
     });
-    cleanPayload.grades = baseGrades;
+    const cleanFinalPayload = stripUndefinedDeep({
+      ...cleanPayload,
+      grades: baseGrades,
+    });
 
     try {
       await runWithAdminTokenRetry(async () => {
         await setDoc(doc(db, 'publicConfig', 'site'), {
-          ...cleanPayload,
+          ...cleanFinalPayload,
           updatedAt: serverTimestamp(),
         });
       });
@@ -805,17 +808,19 @@ export async function savePublicSiteConfigToCloud(config: SiteConfig): Promise<v
       }
 
       // Compatibility path when deployed ruleset on named DB restricts top-level SiteConfig keys
-      const compatPayload: Record<string, any> = {
-        ...cleanPayload,
+      const compatPayload: Record<string, any> = stripUndefinedDeep({
+        ...cleanFinalPayload,
         grades: baseGrades.map((g, idx) =>
           idx === 0 ? { ...g, platformFeatureFlags: resolvedFlags } : g
         ),
-      };
+      });
       delete compatPayload.featureFlags;
 
-      await setDoc(doc(db, 'publicConfig', 'site'), {
-        ...compatPayload,
-        updatedAt: serverTimestamp(),
+      await runWithAdminTokenRetry(async () => {
+        await setDoc(doc(db, 'publicConfig', 'site'), {
+          ...compatPayload,
+          updatedAt: serverTimestamp(),
+        });
       });
     }
   } catch (error) {
@@ -1012,8 +1017,9 @@ export async function saveLectureToCloud(lecture: Lecture): Promise<void> {
         pointsCost: Math.max(0, Math.min(100000, Math.round(Number(lecture.pointsCost) || 0))),
       });
 
-      const snap = await getDoc(ref);
-      const existingCreatedAt = snap.exists() ? snap.data()?.createdAt : undefined;
+      const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
+      const rawCreatedAt = snap.exists() ? snap.data()?.createdAt : undefined;
+      const existingCreatedAt = rawCreatedAt !== undefined && rawCreatedAt !== null && rawCreatedAt !== '' ? rawCreatedAt : undefined;
       await setDoc(ref, {
         ...clean,
         createdAt: existingCreatedAt || serverTimestamp(),
@@ -1066,8 +1072,9 @@ export async function saveAttachmentToCloud(file: AttachmentFile): Promise<void>
         pointsCost: Math.max(0, Math.min(100000, Math.round(Number(file.pointsCost) || 0))),
       });
 
-      const snap = await getDoc(ref);
-      const existingCreatedAt = snap.exists() ? snap.data()?.createdAt : undefined;
+      const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
+      const rawCreatedAt = snap.exists() ? snap.data()?.createdAt : undefined;
+      const existingCreatedAt = rawCreatedAt !== undefined && rawCreatedAt !== null && rawCreatedAt !== '' ? rawCreatedAt : undefined;
       await setDoc(ref, {
         ...clean,
         createdAt: existingCreatedAt || serverTimestamp(),
@@ -1145,8 +1152,9 @@ export async function saveQuizToCloud(quiz: Quiz): Promise<void> {
         questions: cleanQuestions,
       });
 
-      const snap = await getDoc(ref);
-      const existingCreatedAt = snap.exists() ? snap.data()?.createdAt : undefined;
+      const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
+      const rawCreatedAt = snap.exists() ? snap.data()?.createdAt : undefined;
+      const existingCreatedAt = rawCreatedAt !== undefined && rawCreatedAt !== null && rawCreatedAt !== '' ? rawCreatedAt : undefined;
       await setDoc(ref, {
         ...clean,
         createdAt: existingCreatedAt || serverTimestamp(),
@@ -1550,7 +1558,7 @@ export async function saveRedeemCodeToCloud(item: RedeemCode): Promise<void> {
   try {
     await runWithAdminTokenRetry(async () => {
       const ref = doc(db, 'voucherCodes', cleanCode);
-      const snap = await getDoc(ref);
+      const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
       const existingData = snap.exists() ? (snap.data() as Record<string, any>) : null;
       const resolvedMaxUses = Math.max(1, Math.min(100000, Math.round(Number(item.maxUses) || 1)));
       const rawUsed = snap.exists() ? Number(item.usedCount ?? existingData?.usedCount ?? 0) : 0;
@@ -1576,9 +1584,13 @@ export async function saveRedeemCodeToCloud(item: RedeemCode): Promise<void> {
         ).slice(0, 50),
       });
 
+      const existingCreatedAt =
+        existingData?.createdAt !== undefined && existingData?.createdAt !== null && existingData?.createdAt !== ''
+          ? existingData.createdAt
+          : undefined;
       await setDoc(ref, {
         ...clean,
-        createdAt: existingData?.createdAt || serverTimestamp(),
+        createdAt: existingCreatedAt || serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     });
@@ -1591,33 +1603,56 @@ export async function saveRedeemCodesBatchToCloud(items: RedeemCode[]): Promise<
   if (items.length === 0) return;
   try {
     await runWithAdminTokenRetry(async () => {
+      const normalized = items
+        .map((item) => ({ item, cleanCode: normalizeRedeemCodeInput(item.code || item.id) }))
+        .filter((x) => Boolean(x.cleanCode));
+      if (normalized.length === 0) return;
+
+      const existingSnaps = await Promise.all(
+        normalized.map(({ cleanCode }) => {
+          const ref = doc(db, 'voucherCodes', cleanCode);
+          return getDocFromServer(ref).catch(() => getDoc(ref));
+        })
+      );
+
       const batch = writeBatch(db);
-      for (const item of items) {
-        const cleanCode = normalizeRedeemCodeInput(item.code || item.id);
-        if (!cleanCode) continue;
+      normalized.forEach(({ item, cleanCode }, idx) => {
         const ref = doc(db, 'voucherCodes', cleanCode);
+        const existingSnap = existingSnaps[idx];
+        const existingData = existingSnap?.exists()
+          ? (existingSnap.data() as Record<string, any>)
+          : null;
+        const maxUses = Math.max(1, Math.min(100000, Math.round(Number(item.maxUses) || 1)));
+        const usedCount = existingData
+          ? Math.max(0, Math.min(maxUses, Math.round(Number(existingData.usedCount) || 0)))
+          : 0;
+        const existingCreatedAt =
+          existingData?.createdAt !== undefined && existingData?.createdAt !== null && existingData?.createdAt !== ''
+            ? existingData.createdAt
+            : undefined;
+
         const clean = stripUndefinedDeep({
           id: cleanCode,
           code: cleanCode,
           points: Math.max(1, Math.min(100000, Math.round(Number(item.points) || 10))),
-          maxUses: Math.max(1, Math.min(100000, Math.round(Number(item.maxUses) || 1))),
-          usedCount: 0,
+          maxUses,
+          usedCount,
           active: Boolean(item.active),
           label:
             typeof item.label === 'string' && item.label.trim()
               ? item.label.trim().slice(0, 150)
               : undefined,
-          createdBy: String(auth.currentUser?.email || 'admin').slice(0, 150),
+          createdBy: String(existingData?.createdBy || auth.currentUser?.email || 'admin').slice(0, 150),
           createdAtDate: String(
-            item.createdAtDate || new Date().toISOString().split('T')[0]
+            item.createdAtDate || existingData?.createdAtDate || new Date().toISOString().split('T')[0]
           ).slice(0, 50),
         });
         batch.set(ref, {
           ...clean,
-          createdAt: serverTimestamp(),
+          createdAt: existingCreatedAt || serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-      }
+      });
       await batch.commit();
     });
   } catch (error) {
@@ -1634,7 +1669,7 @@ export async function toggleRedeemCodeActiveInCloud(
   try {
     await runWithAdminTokenRetry(async () => {
       const ref = doc(db, 'voucherCodes', cleanCode);
-      const snap = await getDoc(ref);
+      const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
       if (snap.exists()) {
         const d = snap.data() as Record<string, any>;
         const maxUses = Math.max(1, Math.min(100000, Math.round(Number(d.maxUses) || 1)));
@@ -1656,9 +1691,11 @@ export async function toggleRedeemCodeActiveInCloud(
               : String(auth.currentUser?.email || 'admin').slice(0, 150),
           createdAtDate: String(d.createdAtDate || new Date().toISOString().split('T')[0]).slice(0, 50),
         });
+        const existingCreatedAt =
+          d.createdAt !== undefined && d.createdAt !== null && d.createdAt !== '' ? d.createdAt : undefined;
         await setDoc(ref, {
           ...clean,
-          createdAt: d.createdAt || serverTimestamp(),
+          createdAt: existingCreatedAt || serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -1704,8 +1741,9 @@ export async function savePointRewardToCloud(reward: PointReward): Promise<void>
         dateAdded: String(reward.dateAdded || new Date().toISOString().split('T')[0]).slice(0, 50),
       });
 
-      const snap = await getDoc(ref);
-      const existingCreatedAt = snap.exists() ? snap.data()?.createdAt : undefined;
+      const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
+      const rawCreatedAt = snap.exists() ? snap.data()?.createdAt : undefined;
+      const existingCreatedAt = rawCreatedAt !== undefined && rawCreatedAt !== null && rawCreatedAt !== '' ? rawCreatedAt : undefined;
       await setDoc(ref, {
         ...clean,
         createdAt: existingCreatedAt || serverTimestamp(),
@@ -2778,8 +2816,35 @@ export async function resetAllStudentsPointsAndPermissionsInCloud(): Promise<{
             d.grade !== '' &&
             (typeof d.grade !== 'string' || !validIdRegex.test(d.grade) || d.grade.length > 64));
 
+        const invalidOptional =
+          (d.score !== undefined && d.score !== null && typeof d.score !== 'number') ||
+          (d.email !== undefined && d.email !== null && (typeof d.email !== 'string' || d.email.length > 200)) ||
+          (d.parentPhone !== undefined && d.parentPhone !== null && (typeof d.parentPhone !== 'string' || d.parentPhone.length > 50)) ||
+          (d.governorate !== undefined && d.governorate !== null && (typeof d.governorate !== 'string' || d.governorate.length > 150)) ||
+          (d.avatarUrl !== undefined && d.avatarUrl !== null && (typeof d.avatarUrl !== 'string' || d.avatarUrl.length > 2000)) ||
+          (d.joinedAt !== undefined && d.joinedAt !== null && (typeof d.joinedAt !== 'string' || d.joinedAt.length > 50)) ||
+          (d.watchedLectureIds !== undefined &&
+            d.watchedLectureIds !== null &&
+            (!Array.isArray(d.watchedLectureIds) ||
+              d.watchedLectureIds.length > 500 ||
+              (d.watchedLectureIds.length > 0 && typeof d.watchedLectureIds[0] !== 'string'))) ||
+          (d.passedQuizIds !== undefined &&
+            d.passedQuizIds !== null &&
+            (!Array.isArray(d.passedQuizIds) ||
+              d.passedQuizIds.length > 500 ||
+              (d.passedQuizIds.length > 0 && typeof d.passedQuizIds[0] !== 'string'))) ||
+          (d.quizScores !== undefined && d.quizScores !== null && !isPlainObject(d.quizScores)) ||
+          (d.cancelledQuizIds !== undefined &&
+            d.cancelledQuizIds !== null &&
+            (!Array.isArray(d.cancelledQuizIds) ||
+              d.cancelledQuizIds.length > 200 ||
+              (d.cancelledQuizIds.length > 0 && typeof d.cancelledQuizIds[0] !== 'string'))) ||
+          (d.quizViolations !== undefined && d.quizViolations !== null && !isPlainObject(d.quizViolations)) ||
+          (typeof d.phone === 'string' && d.phone.length > 50) ||
+          (typeof d.name === 'string' && d.name.length > 200);
+
         const docPath = `students/${sDoc.id}`;
-        if (hasUnknownKey || missingRequired) {
+        if (hasUnknownKey || missingRequired || invalidOptional) {
           const payload = {
             ...cleanDoc,
             createdAt: missingCreatedAt ? serverTimestamp() : d.createdAt,
@@ -2959,8 +3024,9 @@ export async function saveNotificationToCloud(notif: PlatformNotification): Prom
         ctaTab: cleanCtaTab,
       });
 
-      const snap = await getDoc(ref);
-      const existingCreatedAt = snap.exists() ? snap.data()?.createdAt : undefined;
+      const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
+      const rawCreatedAt = snap.exists() ? snap.data()?.createdAt : undefined;
+      const existingCreatedAt = rawCreatedAt !== undefined && rawCreatedAt !== null && rawCreatedAt !== '' ? rawCreatedAt : undefined;
       await setDoc(ref, {
         ...clean,
         createdAt: existingCreatedAt || serverTimestamp(),
@@ -3043,7 +3109,7 @@ export async function updateExamSecurityAlertInCloud(
   try {
     await runWithAdminTokenRetry(async () => {
       const ref = doc(db, 'examAlerts', safeId);
-      const snap = await getDoc(ref);
+      const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
       const d = snap.exists() ? (snap.data() as Record<string, any>) : null;
       const source = { ...(d || {}), ...alert };
       const resolvedReasons = (
@@ -3084,9 +3150,11 @@ export async function updateExamSecurityAlertInCloud(
         ).slice(0, 50),
       });
 
+      const existingCreatedAt =
+        d?.createdAt !== undefined && d?.createdAt !== null && d?.createdAt !== '' ? d.createdAt : undefined;
       await setDoc(ref, {
         ...clean,
-        createdAt: d?.createdAt || serverTimestamp(),
+        createdAt: existingCreatedAt || serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     });

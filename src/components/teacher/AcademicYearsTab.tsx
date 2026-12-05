@@ -64,6 +64,14 @@ export const AcademicYearsTab: React.FC<AcademicYearsTabProps> = ({
     e.preventDefault();
     setGradeFormNotice(null);
 
+    if (resolvedGrades.length >= 20) {
+      setGradeFormNotice({
+        type: 'error',
+        message: 'الحد الأقصى المسموح به للسنوات الدراسية هو 20 سنة.',
+      });
+      return;
+    }
+
     if (!newGradeBadgeAr.trim() || !newGradeTitleAr.trim()) {
       setGradeFormNotice({
         type: 'error',
