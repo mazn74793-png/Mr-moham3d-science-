@@ -52,6 +52,7 @@ import {
   PointsHistoryEntry,
   PlatformNotification,
   ExamSecurityAlert,
+  HonorBoardEntry,
 } from './types';
 import {
   SiteConfig,
@@ -465,6 +466,7 @@ const ALLOWED_FEATURE_FLAG_KEYS: (keyof PlatformFeatureFlags)[] = [
   'enablePointsSystem',
   'enableNotifications',
   'enableWhatsAppSupport',
+  'enableHonorBoard',
   'maintenanceMode',
 ];
 
@@ -1332,6 +1334,9 @@ export async function saveStudentToCloud(
           createdAt: existingData?.createdAt || serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        syncStudentHonorBoardToCloud({ ...student, id: docId }, true).catch((err) =>
+          console.warn('Admin honorBoard sync warning:', err)
+        );
         return;
       }
 
@@ -1369,6 +1374,11 @@ export async function saveStudentToCloud(
           } else {
             throw createErr;
           }
+        }
+        if (baseClean.profileCompleted && baseClean.role !== 'teacher') {
+          syncStudentHonorBoardToCloud({ ...student, id: docId }, false).catch((err) =>
+            console.warn('Student honorBoard create sync warning:', err)
+          );
         }
       } else if (existingData) {
         if (existingData.isBlocked === true || existingData.approvalStatus === 'rejected') {
@@ -1471,6 +1481,11 @@ export async function saveStudentToCloud(
           }
           await updateDoc(ref, updatePayload);
         }
+        if (baseClean.profileCompleted && baseClean.role !== 'teacher') {
+          syncStudentHonorBoardToCloud({ ...student, id: docId }, false).catch((err) =>
+            console.warn('Student honorBoard update sync warning:', err)
+          );
+        }
       }
     };
 
@@ -1490,6 +1505,7 @@ export async function deleteStudentFromCloud(studentId: string): Promise<void> {
   try {
     await runWithAdminTokenRetry(async () => {
       await deleteDoc(doc(db, 'students', safeId));
+      await deleteDoc(doc(db, 'honorBoard', safeId)).catch(() => {});
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
@@ -3174,5 +3190,231 @@ export async function deleteExamSecurityAlertFromCloud(alertId: string): Promise
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+// ==========================================
+// PUBLIC NON-PII HONOR BOARD SYNC
+// ==========================================
+
+export function buildHonorBoardPayload(student: UserProfile): HonorBoardEntry {
+  const safeId = sanitizeDocId(student.id, 'std');
+  const rawQuizScores = isPlainObject(student.quizScores) ? student.quizScores : {};
+  const cleanQuizScores: Record<string, number> = {};
+  for (const [qid, rawVal] of Object.entries(rawQuizScores).slice(0, 300)) {
+    const cleanKey = sanitizeDocId(qid, '');
+    const num = Number(rawVal);
+    if (cleanKey && Number.isFinite(num)) {
+      cleanQuizScores[cleanKey] = Math.max(0, Math.min(100, Math.round(num)));
+    }
+  }
+
+  const scoreValues = Object.values(cleanQuizScores);
+  const rawScore = Number.isFinite(Number(student.score))
+    ? Math.max(0, Math.min(100, Math.round(Number(student.score))))
+    : 0;
+  const score =
+    scoreValues.length > 0
+      ? Math.round(scoreValues.reduce((acc, v) => acc + v, 0) / scoreValues.length)
+      : rawScore;
+
+  const passedQuizzesCount = Math.max(
+    0,
+    Math.min(500, Array.isArray(student.passedQuizIds) ? student.passedQuizIds.length : 0)
+  );
+  const attemptedQuizzesCount = Math.max(
+    0,
+    Math.min(500, Math.max(scoreValues.length, passedQuizzesCount))
+  );
+  const watchedLecturesCount = Math.max(
+    0,
+    Math.min(500, Array.isArray(student.watchedLectureIds) ? student.watchedLectureIds.length : 0)
+  );
+
+  const eligible =
+    student.role !== 'teacher' &&
+    student.isBlocked !== true &&
+    student.approvalStatus !== 'rejected' &&
+    Boolean(
+      student.profileCompleted ||
+        scoreValues.length > 0 ||
+        score > 0 ||
+        passedQuizzesCount > 0 ||
+        watchedLecturesCount > 0
+    );
+
+  return {
+    id: safeId,
+    name: String(student.name || '').trim().slice(0, 200) || 'طالب منصة',
+    grade: sanitizeGradeId(student.grade, 'third'),
+    governorate: String(student.governorate || '').trim().slice(0, 150),
+    avatarUrl: String(student.avatarUrl || '').trim().slice(0, 2000),
+    score,
+    passedQuizzesCount,
+    attemptedQuizzesCount,
+    watchedLecturesCount,
+    quizScores: cleanQuizScores,
+    eligible,
+  };
+}
+
+export function getHonorBoardEntrySignature(entry: HonorBoardEntry): string {
+  const sortedQuizKeys = Object.keys(entry.quizScores || {}).sort();
+  const qs = sortedQuizKeys.map((k) => `${k}:${entry.quizScores?.[k]}`).join(',');
+  return [
+    entry.id,
+    entry.name,
+    entry.grade,
+    entry.governorate || '',
+    entry.avatarUrl || '',
+    entry.score,
+    entry.passedQuizzesCount,
+    entry.attemptedQuizzesCount,
+    entry.watchedLecturesCount,
+    entry.eligible ? '1' : '0',
+    qs,
+  ].join('|');
+}
+
+export async function syncStudentHonorBoardToCloud(
+  student: UserProfile,
+  asAdmin = false
+): Promise<void> {
+  if (!student || !student.id) return;
+  if (!asAdmin && student.role === 'teacher') return;
+
+  const payload = buildHonorBoardPayload(student);
+  const ref = doc(db, 'honorBoard', payload.id);
+
+  const execute = async () => {
+    const snap = await getDoc(ref).catch(() => null);
+    if (snap && snap.exists()) {
+      const existingData = snap.data() as HonorBoardEntry & { createdAt?: unknown };
+      if (getHonorBoardEntrySignature(existingData) === getHonorBoardEntrySignature(payload)) {
+        return;
+      }
+      const existingCreatedAt =
+        existingData.createdAt !== undefined &&
+        existingData.createdAt !== null &&
+        existingData.createdAt !== ''
+          ? existingData.createdAt
+          : serverTimestamp();
+      await setDoc(ref, {
+        ...payload,
+        createdAt: existingCreatedAt,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  };
+
+  try {
+    if (asAdmin) {
+      await runWithAdminTokenRetry(execute);
+    } else {
+      await execute();
+    }
+  } catch (err) {
+    if (asAdmin) {
+      handleFirestoreError(err, OperationType.WRITE, `honorBoard/${payload.id}`);
+    } else {
+      console.warn('Honor board sync warning:', err);
+    }
+  }
+}
+
+export async function batchSyncHonorBoardForAdmin(
+  studentsList: UserProfile[],
+  existingEntries: HonorBoardEntry[] = []
+): Promise<{ syncedCount: number; skippedCount: number }> {
+  const targetStudents = studentsList.filter((s) => s && s.id && s.role !== 'teacher');
+  if (targetStudents.length === 0) {
+    return { syncedCount: 0, skippedCount: 0 };
+  }
+
+  let existingMap = new Map<string, HonorBoardEntry & { createdAt?: unknown }>();
+  if (existingEntries.length > 0) {
+    for (const entry of existingEntries) {
+      if (entry?.id) existingMap.set(entry.id, entry);
+    }
+  } else {
+    try {
+      const snap = await getDocs(collection(db, 'honorBoard'));
+      for (const d of snap.docs) {
+        const data = d.data() as HonorBoardEntry & { createdAt?: unknown };
+        if (data?.id) existingMap.set(data.id, data);
+      }
+    } catch {}
+  }
+
+  const toWrite: Array<{
+    payload: HonorBoardEntry;
+    existingCreatedAt?: unknown;
+  }> = [];
+
+  for (const stu of targetStudents) {
+    const payload = buildHonorBoardPayload(stu);
+    const existing = existingMap.get(payload.id);
+    if (existing && getHonorBoardEntrySignature(existing) === getHonorBoardEntrySignature(payload)) {
+      continue;
+    }
+    toWrite.push({
+      payload,
+      existingCreatedAt:
+        existing &&
+        existing.createdAt !== undefined &&
+        existing.createdAt !== null &&
+        existing.createdAt !== ''
+          ? existing.createdAt
+          : undefined,
+    });
+  }
+
+  if (toWrite.length === 0) {
+    return { syncedCount: 0, skippedCount: targetStudents.length };
+  }
+
+  try {
+    await runWithAdminTokenRetry(async () => {
+      const CHUNK_SIZE = 350;
+      for (let i = 0; i < toWrite.length; i += CHUNK_SIZE) {
+        const chunk = toWrite.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          const ref = doc(db, 'honorBoard', item.payload.id);
+          batch.set(ref, {
+            ...item.payload,
+            createdAt: item.existingCreatedAt || serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'honorBoard/batch-sync');
+  }
+
+  return {
+    syncedCount: toWrite.length,
+    skippedCount: targetStudents.length - toWrite.length,
+  };
+}
+
+export async function deleteHonorBoardEntryFromCloud(studentId: string): Promise<void> {
+  const safeId = sanitizeDocId(studentId, 'std');
+  const path = `honorBoard/${safeId}`;
+  try {
+    await runWithAdminTokenRetry(async () => {
+      await deleteDoc(doc(db, 'honorBoard', safeId));
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 
 

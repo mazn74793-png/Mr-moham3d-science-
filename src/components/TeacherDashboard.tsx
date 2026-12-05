@@ -102,6 +102,8 @@ interface TeacherDashboardProps {
   examAlerts?: ExamSecurityAlert[];
   onResolveExamAlert?: (alert: ExamSecurityAlert) => Promise<boolean>;
   onDeleteExamAlert?: (alertId: string) => Promise<boolean>;
+  honorBoardCount?: number;
+  onSyncHonorBoard?: () => Promise<{ syncedCount: number; skippedCount: number } | null>;
 }
 
 export type TeacherDashboardTab =
@@ -168,6 +170,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   examAlerts = [],
   onResolveExamAlert,
   onDeleteExamAlert,
+  honorBoardCount,
+  onSyncHonorBoard,
 }) => {
   const { lang } = useLanguage();
   const isEn = lang === 'en';
@@ -1077,6 +1081,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                 studentsLoading={studentsLoading}
                 onRetryCloudSync={onRetryCloudSync}
                 onResetAllPointsAndPermissions={onResetAllPointsAndPermissions}
+                honorBoardCount={honorBoardCount}
+                onSyncHonorBoard={onSyncHonorBoard}
               />
             </div>
           )}

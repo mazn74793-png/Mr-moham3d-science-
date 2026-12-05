@@ -178,6 +178,7 @@ export interface PlatformFeatureFlags {
   enablePointsSystem: boolean;
   enableNotifications: boolean;
   enableWhatsAppSupport: boolean;
+  enableHonorBoard: boolean;
   maintenanceMode: boolean;
 }
 
@@ -192,6 +193,7 @@ export const DEFAULT_FEATURE_FLAGS: PlatformFeatureFlags = {
   enablePointsSystem: true,
   enableNotifications: true,
   enableWhatsAppSupport: true,
+  enableHonorBoard: true,
   maintenanceMode: false,
 };
 

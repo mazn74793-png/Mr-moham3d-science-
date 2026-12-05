@@ -18,6 +18,7 @@ import {
   Loader2,
   Users,
   ShieldCheck,
+  Trophy,
 } from 'lucide-react';
 import {
   SiteConfig,
@@ -209,6 +210,22 @@ const FEATURE_DEFINITIONS: FeatureToggleDefinition[] = [
     offLabelEn: 'Hidden',
     icon: MessageCircle,
     tone: 'emerald',
+  },
+  {
+    key: 'enableHonorBoard',
+    group: 'student',
+    titleAr: 'لوحة الشرف العامة وترتيب درجات الطلاب',
+    titleEn: 'Public Honor Roll & Student Rankings',
+    descAr:
+      'عرض درجات جميع الطلاب وترتيبهم في الامتحانات والمعدل التراكمي للجميع في الصفحة الرئيسية وبوابة الطالب (بدون إظهار بيانات الاتصال الخاصة).',
+    descEn:
+      'Display all students exam scores and rankings publicly on the homepage and inside Student Portal (contact PII remains strictly hidden).',
+    onLabelAr: 'ظاهرة للجميع',
+    onLabelEn: 'Publicly Visible',
+    offLabelAr: 'مخفية',
+    offLabelEn: 'Hidden',
+    icon: Trophy,
+    tone: 'amber',
   },
 
   // Group 3: System Availability

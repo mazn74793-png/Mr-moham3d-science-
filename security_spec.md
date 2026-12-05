@@ -21,3 +21,7 @@
 10. **ID Poisoning**: Attacker writes document with 200-char ID or invalid characters `../admin` -> DENIED (`isValidId(id)`).
 11. **Value Poisoning / Denial of Wallet**: Attacker writes 100KB string in `teacherName` or `name` -> DENIED (`.size() <= 150`).
 12. **Timestamp Forgery**: Client sends past/future `updatedAt` instead of `serverTimestamp()` -> DENIED (`incoming().updatedAt == request.time`).
+13. **Honor Board PII Injection**: Student tries to inject `phone`, `parentPhone`, or `email` into `/honorBoard/{uid}` -> DENIED (`keys().hasOnly(...)`).
+14. **Honor Board Cross-User Spoofing**: Student A tries to overwrite `/honorBoard/studentB` -> DENIED (`request.auth.uid == studentId || isAdmin()`).
+15. **Honor Board Ineligible Listing**: Visitor tries to list `/honorBoard` without `where('eligible', '==', true)` -> DENIED (`resource.data.eligible == true`).
+

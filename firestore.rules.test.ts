@@ -92,5 +92,30 @@ export const DIRTY_DOZEN_SECURITY_TESTS = [
     auth: { uid: 'student_1', token: { email: 'student@gmail.com', email_verified: true } },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '14. Honor Board PII Field Injection',
+    operation: 'create',
+    path: '/honorBoard/student_1',
+    auth: { uid: 'student_1', token: { email: 'student@gmail.com', email_verified: true } },
+    payload: { id: 'student_1', name: 'Student', grade: 'third', score: 95, passedQuizzesCount: 1, attemptedQuizzesCount: 1, watchedLecturesCount: 2, eligible: true, phone: '01012345678' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '15. Honor Board Cross-User Write Spoofing',
+    operation: 'update',
+    path: '/honorBoard/student_2',
+    auth: { uid: 'student_1', token: { email: 'student@gmail.com', email_verified: true } },
+    payload: { score: 0 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '16. Honor Board Score Out-of-Range Poisoning',
+    operation: 'create',
+    path: '/honorBoard/student_1',
+    auth: { uid: 'student_1', token: { email: 'student@gmail.com', email_verified: true } },
+    payload: { id: 'student_1', name: 'Student', grade: 'third', score: 9999, passedQuizzesCount: 1, attemptedQuizzesCount: 1, watchedLecturesCount: 1, eligible: true },
+    expected: 'PERMISSION_DENIED',
+  },
 ];
+
 

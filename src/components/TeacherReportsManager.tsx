@@ -33,6 +33,8 @@ interface TeacherReportsManagerProps {
     studentsResetCount: number;
     codesResetCount: number;
   } | null>;
+  honorBoardCount?: number;
+  onSyncHonorBoard?: () => Promise<{ syncedCount: number; skippedCount: number } | null>;
 }
 
 export const TeacherReportsManager: React.FC<TeacherReportsManagerProps> = ({
@@ -48,12 +50,15 @@ export const TeacherReportsManager: React.FC<TeacherReportsManagerProps> = ({
   studentsLoading = false,
   onRetryCloudSync,
   onResetAllPointsAndPermissions,
+  honorBoardCount = 0,
+  onSyncHonorBoard,
 }) => {
   const [retryingSync, setRetryingSync] = useState(false);
   const [savingAction, setSavingAction] = useState(false);
   const [showAllPendingPreview, setShowAllPendingPreview] = useState(false);
   const [confirmBulkReset, setConfirmBulkReset] = useState(false);
   const [runningBulkReset, setRunningBulkReset] = useState(false);
+  const [syncingHonorBoard, setSyncingHonorBoard] = useState(false);
 
   const handleRetrySyncClick = async () => {
     if (!onRetryCloudSync || retryingSync) return;
@@ -84,6 +89,29 @@ export const TeacherReportsManager: React.FC<TeacherReportsManagerProps> = ({
       }
     } finally {
       setRunningBulkReset(false);
+    }
+  };
+
+  const handleManualHonorBoardSync = async () => {
+    if (!onSyncHonorBoard || syncingHonorBoard) return;
+    setSyncingHonorBoard(true);
+    try {
+      const res = await onSyncHonorBoard();
+      if (res) {
+        showFeedback(
+          res.syncedCount > 0
+            ? `تمت مزامنة ونشر درجات ${res.syncedCount} طالب إلى لوحة الشرف العامة بنجاح.`
+            : 'جميع درجات الطلاب محدّثة ومتزامنة بالفعل مع لوحة الشرف العامة.',
+          'success'
+        );
+      } else {
+        showFeedback(
+          getLastCloudWriteError() || 'تعذر مزامنة لوحة الشرف العامة حالياً.',
+          'error'
+        );
+      }
+    } finally {
+      setSyncingHonorBoard(false);
     }
   };
   const resolvedGrades = useMemo(
@@ -969,8 +997,21 @@ ${isAttending ? 'نشكر الطالب على اجتهاده ونتمنى له �
             </p>
           </div>
 
-          <div className="px-4 py-2 rounded-2xl bg-amber-400 text-slate-950 font-bold text-xs font-mono shadow-xs self-start sm:self-auto">
-            تحديث فوري بالدرجات
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <div className="px-3.5 py-2 rounded-2xl bg-amber-400 text-slate-950 font-bold text-xs font-mono tabular-nums shadow-xs">
+              {honorBoardCount} طالب منشور
+            </div>
+            {onSyncHonorBoard && (
+              <button
+                type="button"
+                disabled={syncingHonorBoard}
+                onClick={handleManualHonorBoardSync}
+                className="px-3.5 py-2 rounded-2xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 hover:bg-amber-50 text-amber-800 dark:text-amber-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingHonorBoard ? 'animate-spin' : ''}`} />
+                <span>{syncingHonorBoard ? 'جاري النشر...' : 'تحديث ونشر لوحة الشرف'}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1786,6 +1827,9 @@ ${isAttending ? 'نشكر الطالب على اجتهاده ونتمنى له �
                                   .map((qz) => {
                                     const isCancelled = Boolean(std.cancelledQuizIds?.includes(qz.id));
                                     const scoreVal = std.quizScores?.[qz.id];
+                                    const isPassed = Boolean(std.passedQuizIds?.includes(qz.id));
+                                    const isCompletedOrLocked =
+                                      isCancelled || scoreVal !== undefined || isPassed;
                                     const viol = std.quizViolations?.[qz.id];
                                     return (
                                       <div
@@ -1798,9 +1842,11 @@ ${isAttending ? 'نشكر الطالب على اجتهاده ونتمنى له �
                                           </div>
                                           <div className="text-[10px] text-slate-500 flex flex-wrap items-center gap-2">
                                             {isCancelled ? (
-                                              <span className="text-rose-600 font-bold">ملغى (غش)</span>
-                                            ) : scoreVal !== undefined ? (
-                                              <span className="font-mono text-teal-600 font-bold">الدرجة: {scoreVal}%</span>
+                                              <span className="text-rose-600 font-bold">ملغى لمحاولة غش (مقفل)</span>
+                                            ) : scoreVal !== undefined || isPassed ? (
+                                              <span className="font-mono text-teal-600 font-bold">
+                                                مكتمل ({scoreVal ?? 100}%) · مقفل
+                                              </span>
                                             ) : (
                                               <span>لم يُمتحن</span>
                                             )}
@@ -1812,7 +1858,7 @@ ${isAttending ? 'نشكر الطالب على اجتهاده ونتمنى له �
                                           </div>
                                         </div>
 
-                                        {(isCancelled || scoreVal !== undefined || Boolean(viol)) && (
+                                        {(isCompletedOrLocked || Boolean(viol)) && (
                                           <button
                                             type="button"
                                             disabled={savingAction}
@@ -1820,7 +1866,7 @@ ${isAttending ? 'نشكر الطالب على اجتهاده ونتمنى له �
                                             className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-bold flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
                                           >
                                             <Unlock className="w-3 h-3" />
-                                            <span>{isCancelled ? 'فك الإلغاء' : 'إعادة'}</span>
+                                            <span>{isCancelled ? 'فك الإلغاء والموافقة' : 'موافقة على الإعادة'}</span>
                                           </button>
                                         )}
                                       </div>

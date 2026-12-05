@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
 import { onAuthStateChanged, signOut, getRedirectResult, reload, User as FirebaseUser } from 'firebase/auth';
-import { collection, doc, getDoc, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { Clock3, XCircle, MessageCircle, LogOut, ShieldCheck, Wrench } from 'lucide-react';
 import { Navbar } from './components/Navbar';
 import { HeroSection } from './components/HeroSection';
 import { FeaturesSection } from './components/FeaturesSection';
 import { AcademicYearsSection } from './components/AcademicYearsSection';
+import { HonorBoardSection } from './components/HonorBoardSection';
 import { Footer, AppView } from './components/Footer';
 import { useLanguage } from './context/LanguageContext';
 import { INITIAL_CLOUDINARY_CONFIG } from './data/initialData';
@@ -21,6 +22,7 @@ import {
   PointReward,
   PlatformNotification,
   ExamSecurityAlert,
+  HonorBoardEntry,
 } from './types';
 import {
   SiteConfig,
@@ -73,6 +75,11 @@ import {
   createExamSecurityAlertToCloud,
   updateExamSecurityAlertInCloud,
   deleteExamSecurityAlertFromCloud,
+  buildHonorBoardPayload,
+  getHonorBoardEntrySignature,
+  syncStudentHonorBoardToCloud,
+  batchSyncHonorBoardForAdmin,
+  deleteHonorBoardEntryFromCloud,
   setLastCloudWriteError,
 } from './firebase';
 
@@ -254,6 +261,14 @@ export default function App() {
   });
 
   const [examAlerts, setExamAlerts] = useState<ExamSecurityAlert[]>([]);
+  const [honorBoard, setHonorBoard] = useState<HonorBoardEntry[]>(() => {
+    const saved = localStorage.getItem('mm_honor_board');
+    try {
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
 
   const [passwordPromptDismissedUids, setPasswordPromptDismissedUids] = useState<string[]>(() => {
     try {
@@ -272,12 +287,16 @@ export default function App() {
   const siteConfigRef = useRef(siteConfig);
   const cloudinaryConfigRef = useRef(cloudinaryConfig);
   const studentsRef = useRef(students);
+  const honorBoardRef = useRef<HonorBoardEntry[]>(honorBoard);
+  honorBoardRef.current = honorBoard;
   const currentUserRef = useRef(currentUser);
   const currentViewRef = useRef<AppView>(currentView);
   const hasManualNavigatedRef = useRef(false);
   const lastLoginHydratedRef = useRef<{ uid: string; ts: number } | null>(null);
   const justSignedInAuthRef = useRef<number>(0);
   const examAlertsHydratedRef = useRef(false);
+  const lastSyncedStudentHonorSigRef = useRef<string>('');
+  const adminHonorAutoSyncedRef = useRef<boolean>(false);
   const knownExamAlertIdsRef = useRef<Set<string>>(new Set());
   const rawStudentDocRef = useRef<UserProfile | null>(null);
   const studentLedgerRef = useRef<StudentPointsLedger>(EMPTY_STUDENT_POINTS_LEDGER);
@@ -896,12 +915,61 @@ export default function App() {
       }
     );
 
+    const honorBoardQuery = query(
+      collection(db, 'honorBoard'),
+      where('eligible', '==', true),
+      limit(300)
+    );
+    const unsubHonorBoard = onSnapshot(
+      honorBoardQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as HonorBoardEntry);
+        list.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+        setHonorBoard(list);
+      },
+      (error) => {
+        console.warn('HonorBoard listener error:', error.message);
+      }
+    );
+
     return () => {
       unsubQuizzes();
       unsubRewards();
       unsubNotifications();
+      unsubHonorBoard();
     };
   }, [secondaryCollectionsReady]);
+
+  // 2C. Keep Honor Board synced cleanly for signed-in students & backfill historical students on admin load
+  useEffect(() => {
+    const activeFbUser = firebaseUser || auth.currentUser;
+    if (!activeFbUser || !currentUser || currentUser.role === 'teacher') return;
+    if (currentUser.id !== activeFbUser.uid) return;
+    if (!currentUser.profileCompleted || currentUser.isBlocked || currentUser.approvalStatus === 'rejected') {
+      return;
+    }
+
+    const payload = buildHonorBoardPayload(currentUser);
+    const sig = getHonorBoardEntrySignature(payload);
+    const existing = honorBoardRef.current.find((e) => e.id === payload.id);
+    if (
+      lastSyncedStudentHonorSigRef.current !== sig &&
+      (!existing || getHonorBoardEntrySignature(existing) !== sig)
+    ) {
+      lastSyncedStudentHonorSigRef.current = sig;
+      syncStudentHonorBoardToCloud(currentUser, false).catch(() => {});
+    }
+  }, [currentUser, firebaseUser, honorBoard]);
+
+  useEffect(() => {
+    if (!isUserAdmin(currentUser) || students.length === 0 || adminHonorAutoSyncedRef.current) {
+      return;
+    }
+    adminHonorAutoSyncedRef.current = true;
+    batchSyncHonorBoardForAdmin(students, honorBoardRef.current).catch((err) => {
+      console.warn('Auto honorBoard backfill warning:', err);
+    });
+  }, [currentUser, students, isUserAdmin]);
 
   // 3. Authenticated Real-Time Firestore Listeners
   useEffect(() => {
@@ -1277,6 +1345,7 @@ export default function App() {
     quizzes?: Quiz[];
     rewards?: PointReward[];
     notifications?: PlatformNotification[];
+    honorBoard?: HonorBoardEntry[];
   }>({});
 
   useEffect(() => {
@@ -1309,6 +1378,10 @@ export default function App() {
           localStorage.setItem('mm_notifications', JSON.stringify(notifications));
           last.notifications = notifications;
         }
+        if (last.honorBoard !== honorBoard) {
+          localStorage.setItem('mm_honor_board', JSON.stringify(honorBoard));
+          last.honorBoard = honorBoard;
+        }
       } catch {}
     };
 
@@ -1324,7 +1397,7 @@ export default function App() {
       }
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [siteConfig, lectures, attachments, quizzes, rewards, notifications]);
+  }, [siteConfig, lectures, attachments, quizzes, rewards, notifications, honorBoard]);
 
   useEffect(() => {
     if (currentUser) {
@@ -1825,6 +1898,8 @@ export default function App() {
     clearAdminConfigCache();
     signOut(auth).catch((e) => console.warn('Sign out warning:', e));
     adminBootstrappedRef.current = false;
+    adminHonorAutoSyncedRef.current = false;
+    lastSyncedStudentHonorSigRef.current = '';
     adminEmailsRef.current = ['mizoo2y2@gmail.com'];
     setSiteConfig((prev) => ({
       ...prev,
@@ -2243,6 +2318,7 @@ export default function App() {
       rawStudentsListRef.current = res.updatedStudents;
       setStudents(res.updatedStudents);
       setRedeemCodes(res.updatedCodes);
+      batchSyncHonorBoardForAdmin(res.updatedStudents, honorBoardRef.current).catch(() => {});
       return {
         studentsResetCount: res.studentsResetCount,
         codesResetCount: res.codesResetCount,
@@ -2251,11 +2327,23 @@ export default function App() {
     return null;
   };
 
+  const handleSyncHonorBoardNow = async (): Promise<{
+    syncedCount: number;
+    skippedCount: number;
+  } | null> => {
+    let syncRes: { syncedCount: number; skippedCount: number } | null = null;
+    const ok = await executeAdminCloudWrite(async () => {
+      syncRes = await batchSyncHonorBoardForAdmin(studentsRef.current, honorBoardRef.current);
+    });
+    return ok ? syncRes : null;
+  };
+
   const handleResetAllData = async (): Promise<boolean> => {
     const lecIds = lectures.map((l) => l.id);
     const attIds = attachments.map((a) => a.id);
     const quizIds = quizzes.map((q) => q.id);
     const stuIds = students.map((s) => s.id);
+    const hbIds = honorBoard.map((h) => h.id);
 
     const ok = await executeAdminCloudWrite(
       async () => {
@@ -2264,6 +2352,7 @@ export default function App() {
           ...attIds.map((id) => deleteAttachmentFromCloud(id)),
           ...quizIds.map((id) => deleteQuizFromCloud(id)),
           ...stuIds.map((id) => deleteStudentFromCloud(id)),
+          ...hbIds.map((id) => deleteHonorBoardEntryFromCloud(id)),
         ]);
       },
       lang === 'en'
@@ -2276,9 +2365,11 @@ export default function App() {
       setAttachments([]);
       setQuizzes([]);
       setStudents([]);
+      setHonorBoard([]);
       localStorage.setItem('mm_lectures', JSON.stringify([]));
       localStorage.setItem('mm_attachments', JSON.stringify([]));
       localStorage.setItem('mm_quizzes', JSON.stringify([]));
+      localStorage.removeItem('mm_honor_board');
       localStorage.removeItem('mm_registered_students');
       sessionStorage.removeItem('mm_registered_students');
     }
@@ -2580,6 +2671,23 @@ export default function App() {
                 handleSelectGrade(grade);
               }}
             />
+
+            {featureFlags.enableHonorBoard && (
+              <HonorBoardSection
+                variant="landing"
+                entries={honorBoard}
+                quizzes={quizzes}
+                siteConfig={siteConfig}
+                currentUser={currentUser}
+                onJoinOrPortal={() => {
+                  if (currentUser) {
+                    setCurrentView('student');
+                  } else {
+                    openAuthPage('login');
+                  }
+                }}
+              />
+            )}
           </>
         )}
 
@@ -2833,6 +2941,7 @@ export default function App() {
                   attachments={attachments}
                   rewards={rewards}
                   notifications={notifications}
+                  honorBoard={honorBoard}
                   onBackToHome={() => handleNavigate('landing')}
                   onOpenTeacherDashboard={() => handleNavigate('teacher')}
                   onUpdateStudentProfile={handleUpdateStudentProfile}
@@ -2902,6 +3011,8 @@ export default function App() {
                 examAlerts={examAlerts}
                 onResolveExamAlert={handleResolveExamAlert}
                 onDeleteExamAlert={handleDeleteExamAlert}
+                honorBoardCount={honorBoard.length}
+                onSyncHonorBoard={handleSyncHonorBoardNow}
               />
             </Suspense>
           </ErrorBoundary>

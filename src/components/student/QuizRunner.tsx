@@ -22,7 +22,6 @@ import {
   FileCheck2,
   Ban,
   XCircle,
-  RotateCcw,
 } from 'lucide-react';
 import { ExamSecurityAlert, Quiz, UserProfile } from '../../types';
 import { SiteConfig, getResolvedFeatureFlags } from '../../types/siteConfig';
@@ -80,9 +79,8 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   const [examConfirmed, setExamConfirmed] = useState<boolean>(false);
   const [agreedToRules, setAgreedToRules] = useState<boolean>(false);
 
-  // Exam Zoom, Exit Confirmation & Unanswered Redirect State
+  // Exam Zoom & Unanswered Redirect State
   const [examZoomLevel, setExamZoomLevel] = useState<1 | 1.15 | 1.3>(1);
-  const [confirmExitOpen, setConfirmExitOpen] = useState<boolean>(false);
   const [unansweredAlert, setUnansweredAlert] = useState<{
     count: number;
     numbers: number[];
@@ -123,13 +121,19 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   const isQuizPreCancelled = Boolean(
     activeQuiz && currentUser.cancelledQuizIds?.includes(activeQuiz.id)
   );
+  const isQuizPreCompleted = Boolean(
+    activeQuiz &&
+      !quizSubmitted &&
+      (currentUser.quizScores?.[activeQuiz.id] !== undefined ||
+        currentUser.passedQuizIds?.includes(activeQuiz.id))
+  );
   const isQuizCancelled = isQuizPreCancelled || cancelledByCheat;
   const isProctoringActive =
     activeQuiz?.proctoringEnabled !== false && featureFlags.enableExamAntiCheat;
   const maxAllowedViolations = Math.max(1, Number(activeQuiz?.maxViolations) || 3);
   const warningThresholdSeconds = Math.max(0, Number(activeQuiz?.warningMinutes ?? 5)) * 60;
   const examActivelyRunning = Boolean(
-    activeQuiz && examConfirmed && !quizSubmitted && !isQuizCancelled
+    activeQuiz && examConfirmed && !quizSubmitted && !isQuizCancelled && !isQuizPreCompleted
   );
   const isContentObscured = Boolean(
     examActivelyRunning &&
@@ -145,7 +149,6 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       setSecondsLeft(0);
       setExamConfirmed(false);
       setAgreedToRules(false);
-      setConfirmExitOpen(false);
       setUnansweredAlert(null);
       setExamZoomLevel(1);
       setViolationCount(0);
@@ -172,7 +175,6 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     setSecondsLeft(mins * 60);
     setExamConfirmed(activeQuiz.requireAgreement === false);
     setAgreedToRules(false);
-    setConfirmExitOpen(false);
     setUnansweredAlert(null);
     setViolationCount(0);
     setViolationReasons([]);
@@ -412,7 +414,6 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       try {
         window.history.pushState({ examFocusLock: true, quizId: activeQuiz?.id }, '');
       } catch {}
-      setConfirmExitOpen(true);
       registerViolation(
         'محاولة الضغط على زر الرجوع للخروج من وضع التركيز بالامتحان',
         'Attempted browser Back navigation out of Exam Focus Mode',
@@ -781,10 +782,13 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
               const quizScore = currentUser.quizScores?.[quiz.id];
               const passThreshold = quiz.passingScore ?? 60;
               const isCancelled = Boolean(currentUser.cancelledQuizIds?.includes(quiz.id));
+              const isCompleted =
+                quizScore !== undefined || Boolean(currentUser.passedQuizIds?.includes(quiz.id));
               const isPassed =
                 !isCancelled &&
                 (currentUser.passedQuizIds?.includes(quiz.id) ||
                   (quizScore !== undefined && quizScore >= passThreshold));
+              const isLockedForStudent = isCancelled || isCompleted;
               const storedViolations = currentUser.quizViolations?.[quiz.id];
 
               return (
@@ -793,6 +797,8 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                   className={`p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border flex flex-col justify-between gap-4 transition-colors ${
                     isCancelled
                       ? 'border-rose-300 dark:border-rose-800 bg-rose-50/40 dark:bg-rose-950/20'
+                      : isCompleted
+                      ? 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/80'
                       : 'border-slate-200 dark:border-slate-800 hover:border-teal-400 hover-card-lift'
                   }`}
                 >
@@ -835,21 +841,31 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                         <Ban className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
                         <span>
                           {isEn
-                            ? `Exam locked due to proctoring violations (${storedViolations?.count || 0}). Contact your teacher to unlock.`
-                            : `تم إلغاء الامتحان بسبب مخالفة اللجنة (${storedViolations?.count || 0} مخالفات). تواصل مع المعلم لإعادة الفتح.`}
+                            ? `Exam terminated for proctoring violations (${storedViolations?.count || 0}). Re-entry requires Admin approval.`
+                            : `تم إنهاء الامتحان بسبب محاولة غش / مخالفة اللجنة (${storedViolations?.count || 0} مخالفات). لا يمكن الدخول إلا بموافقة الأدمن.`}
                         </span>
                       </div>
-                    ) : quizScore !== undefined ? (
-                      <div
-                        className={`text-xs font-bold ${
-                          isPassed
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : 'text-rose-600 dark:text-rose-400'
-                        }`}
-                      >
-                        {isEn
-                          ? `Score ${quizScore}% (${isPassed ? 'Passed' : 'Retake needed'})`
-                          : `درجتك ${quizScore}% (${isPassed ? 'ناجح' : 'إعادة مطلوبة'})`}
+                    ) : isCompleted ? (
+                      <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-bold space-y-1">
+                        <div
+                          className={
+                            isPassed
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }
+                        >
+                          {isEn
+                            ? `Completed · Score ${quizScore ?? 100}% (${isPassed ? 'Passed' : 'Not Passed'})`
+                            : `تم إنهاء الامتحان · درجتك ${quizScore ?? 100}% (${isPassed ? 'ناجح' : 'لم يحقق نسبة النجاح'})`}
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          <span>
+                            {isEn
+                              ? 'Re-entry locked until approved by Admin.'
+                              : 'إعادة دخول الامتحان مقفلة إلا بموافقة الأدمن.'}
+                          </span>
+                        </div>
                       </div>
                     ) : (
                       <div className="text-xs text-amber-700 dark:text-amber-400 font-semibold">
@@ -860,13 +876,15 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
 
                   <button
                     type="button"
-                    disabled={isCancelled}
-                    onClick={() => onStartQuiz(quiz)}
+                    disabled={isLockedForStudent}
+                    onClick={() => {
+                      if (!isLockedForStudent) onStartQuiz(quiz);
+                    }}
                     className={`w-full min-h-[44px] py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-colors flex items-center justify-center gap-2 ${
                       isCancelled
                         ? 'bg-rose-200/80 dark:bg-rose-950 text-rose-800 dark:text-rose-300 cursor-not-allowed opacity-85'
-                        : isPassed
-                        ? 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer'
+                        : isCompleted
+                        ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-not-allowed opacity-90'
                         : 'bg-teal-600 hover:bg-teal-700 text-white cursor-pointer'
                     }`}
                   >
@@ -874,20 +892,21 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                       <>
                         <Lock className="w-4 h-4" />
                         <span>
-                          {isEn ? 'Locked — Contact Teacher' : 'مقفل — تواصل مع المعلم'}
+                          {isEn ? 'Locked — Admin Approval Required' : 'مقفل (محاولة غش) — بموافقة الأدمن'}
+                        </span>
+                      </>
+                    ) : isCompleted ? (
+                      <>
+                        <Lock className="w-4 h-4" />
+                        <span>
+                          {isEn ? 'Completed — Admin Approval to Retake' : 'تم الانتهاء — إعادة الفتح بموافقة الأدمن'}
                         </span>
                       </>
                     ) : (
                       <>
                         <Award className="w-4 h-4" />
                         <span>
-                          {quizScore !== undefined
-                            ? isEn
-                              ? 'Retake Quiz'
-                              : 'إعادة الامتحان'
-                            : isEn
-                            ? 'Enter Exam Room'
-                            : 'دخول صفحة الامتحان'}
+                          {isEn ? 'Enter Exam Room' : 'دخول صفحة الامتحان'}
                         </span>
                       </>
                     )}
@@ -924,8 +943,8 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
           </h3>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-lg mx-auto">
             {isEn
-              ? `Your exam session was automatically cancelled after reaching ${totalStrikes} security violations. Score was recorded as 0% and a full report was sent to the teacher.`
-              : `تم إنهاء وإلغاء امتحانك تلقائياً بعد تسجيل (${totalStrikes}) مخالفات متكررة لقواعد اللجنة. تم رصد الدرجة 0% وإرسال تنبيه فوري للمعلم.`}
+              ? `Your exam session was automatically cancelled after reaching ${totalStrikes} security violations. Score was recorded as 0% and you cannot re-enter unless approved by Admin.`
+              : `تم إنهاء وإلغاء امتحانك تلقائياً بعد تسجيل (${totalStrikes}) مخالفات متكررة لقواعد اللجنة. تم رصد الدرجة 0% وإرسال تنبيه فوري للأدمن، ولن تتمكن من دخول الامتحان مرة أخرى إلا بموافقة الأدمن.`}
           </p>
         </div>
 
@@ -941,6 +960,66 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
             </ul>
           </div>
         )}
+
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+          <button
+            type="button"
+            onClick={onExitQuiz}
+            className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-bold cursor-pointer"
+          >
+            {isEn ? 'Back to Quizzes' : 'العودة لقائمة الامتحانات'}
+          </button>
+          <button
+            type="button"
+            onClick={onGoToLectures}
+            className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold cursor-pointer"
+          >
+            {isEn ? 'Go to Lectures' : 'الذهاب للمحاضرات'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 2B. ALREADY COMPLETED LOCK SCREEN (Cannot re-enter without Admin approval)
+  if (isQuizPreCompleted) {
+    const savedScore = currentUser.quizScores?.[activeQuiz.id];
+    const passThreshold = activeQuiz.passingScore ?? 60;
+    const passedPrev =
+      Boolean(currentUser.passedQuizIds?.includes(activeQuiz.id)) ||
+      (savedScore !== undefined && savedScore >= passThreshold);
+
+    return (
+      <div className="max-w-2xl mx-auto p-6 sm:p-8 rounded-3xl bg-white dark:bg-slate-900 border-2 border-amber-300 dark:border-amber-800 shadow-lg space-y-5 text-center">
+        <div className="w-16 h-16 rounded-2xl bg-amber-100 dark:bg-amber-950/70 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800 flex items-center justify-center mx-auto">
+          <Lock className="w-8 h-8" />
+        </div>
+
+        <div className="space-y-2">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 text-xs font-extrabold">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            {isEn ? 'Exam Completed — Entry Locked' : 'تم إنهاء الامتحان — الدخول مقفل'}
+          </span>
+          <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
+            {activeQuiz.title}
+          </h3>
+          {savedScore !== undefined && (
+            <div
+              className={`text-sm font-extrabold font-mono ${
+                passedPrev
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-rose-600 dark:text-rose-400'
+              }`}
+            >
+              {isEn ? `Recorded Score: ${savedScore}%` : `الدرجة المسجلة: ${savedScore}%`}
+            </div>
+          )}
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-lg mx-auto">
+            {isEn
+              ? 'You have already completed and submitted this exam. You cannot re-enter or retake it unless an Admin approves reopening it for you.'
+              : 'لقد قمت بإنهاء وتسليم هذا الامتحان بالفعل. لا يمكنك الدخول إليه مرة أخرى إلا بعد موافقة الأدمن وإعادة فتحه لحسابك.'}
+          </p>
+        </div>
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
           <button
@@ -1208,33 +1287,6 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   };
 
   const handleConfirmExitNow = () => {
-    if (examActivelyRunning && isProctoringActive && activeQuiz && onReportExamAlert) {
-      const nextCount = Math.max(1, violationCountRef.current + 1);
-      const exitReason = isEn
-        ? 'Exited active Focus Mode exam page before submission'
-        : 'مغادرة صفحة الاختبار قبل التسليم أثناء تفعيل وضع التركيز (Focus Mode)';
-      const exitAlert: ExamSecurityAlert = {
-        id: `alert_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        studentUid: currentUser.id,
-        studentName: currentUser.name,
-        studentEmail: currentUser.email,
-        studentPhone: currentUser.phone,
-        grade: activeQuiz.grade,
-        quizId: activeQuiz.id,
-        quizTitle: activeQuiz.title,
-        violationCount: nextCount,
-        maxViolations: maxAllowedViolations,
-        reasons: [...violationReasonsRef.current, exitReason],
-        actionTaken: 'warning',
-        resolved: false,
-        createdAtDate: new Date().toISOString().split('T')[0],
-      };
-      try {
-        Promise.resolve(onReportExamAlert(exitAlert)).catch(() => {});
-      } catch {}
-    }
-
-    setConfirmExitOpen(false);
     setEnlargedQuizImage(null);
     setPrivacyCurtainReason(null);
     setCaptureShieldActive(false);
@@ -1247,9 +1299,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   const handleRequestExit = () => {
     if (quizSubmitted || isQuizCancelled) {
       handleConfirmExitNow();
-      return;
     }
-    setConfirmExitOpen(true);
   };
 
   const handleToggleFullscreen = () => {
@@ -1487,7 +1537,8 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
             </div>
 
             {typeof document !== 'undefined' &&
-              typeof document.documentElement?.requestFullscreen === 'function' && (
+              typeof document.documentElement?.requestFullscreen === 'function' &&
+              (!examActivelyRunning || !isProctoringActive || !isFullscreenActive) && (
               <button
                 type="button"
                 onClick={handleToggleFullscreen}
@@ -1536,52 +1587,17 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={handleRequestExit}
-              className="min-h-[40px] px-3 sm:px-3.5 rounded-xl text-xs font-bold text-rose-700 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 dark:hover:bg-rose-900/60 cursor-pointer shrink-0"
-            >
-              {isEn ? 'Exit' : 'خروج'}
-            </button>
+            {quizSubmitted && (
+              <button
+                type="button"
+                onClick={handleRequestExit}
+                className="min-h-[40px] px-3 sm:px-3.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer shrink-0"
+              >
+                {isEn ? 'All Quizzes' : 'قائمة الامتحانات'}
+              </button>
+            )}
           </div>
         </div>
-
-        {/* Inline Exit Confirmation Banner (Zero Popup) */}
-        {confirmExitOpen && !quizSubmitted && (
-          <div className="p-3.5 sm:p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/60 border-2 border-rose-300 dark:border-rose-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5 text-xs sm:text-sm text-rose-900 dark:text-rose-100 font-bold">
-              <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-              <div className="space-y-0.5">
-                <div>
-                  {isEn
-                    ? 'Confirm exiting the exam?'
-                    : 'هل أنت متأكد من الخروج من الامتحان الآن؟'}
-                </div>
-                <div className="text-[11px] font-normal text-rose-700 dark:text-rose-300">
-                  {isEn
-                    ? `You solved ${answeredCount} of ${activeQuiz.questions.length} questions. Unsubmitted answers will be lost.`
-                    : `قمت بحل ${answeredCount} من أصل ${activeQuiz.questions.length} سؤالاً، ولن تُحسب درجتك عند الخروج قبل التسليم.`}
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setConfirmExitOpen(false)}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-extrabold cursor-pointer"
-              >
-                {isEn ? 'Stay in Exam' : 'متابعة الامتحان'}
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmExitNow}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer"
-              >
-                {isEn ? 'Yes, Exit' : 'نعم، تأكيد الخروج'}
-              </button>
-            </div>
-          </div>
-        )}
 
         <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
           <div
@@ -1947,14 +1963,14 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => onStartQuiz(activeQuiz)}
-                      className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <RotateCcw className="w-4 h-4" />
-                      <span>{isEn ? 'Retake Quiz' : 'إعادة الامتحان'}</span>
-                    </button>
+                    <div className="min-h-[42px] px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs font-bold flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {isEn
+                          ? 'Exam locked after submission — Admin approval required to retake'
+                          : 'تم تسليم الامتحان — إعادة الدخول تتطلب موافقة الأدمن'}
+                      </span>
+                    </div>
                     <button
                       type="button"
                       onClick={onExitQuiz}

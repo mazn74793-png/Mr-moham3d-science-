@@ -33,6 +33,7 @@ import {
   ShieldAlert,
   MessageCircle,
   Wrench,
+  Trophy,
 } from 'lucide-react';
 import {
   Lecture,
@@ -44,6 +45,7 @@ import {
   CloudinaryConfig,
   PlatformNotification,
   ExamSecurityAlert,
+  HonorBoardEntry,
 } from '../types';
 import {
   SiteConfig,
@@ -73,6 +75,8 @@ const loadStudentNotificationsTab = () =>
   import('./student/NotificationsTab').then((m) => ({ default: m.StudentNotificationsTab }));
 const loadStudentProfileModal = () =>
   import('./student/StudentProfileModal').then((m) => ({ default: m.StudentProfileModal }));
+const loadHonorBoardSection = () =>
+  import('./HonorBoardSection').then((m) => ({ default: m.HonorBoardSection }));
 
 const SecureVideoPlayer = lazy(loadSecureVideoPlayer);
 const QuizRunner = lazy(loadQuizRunner);
@@ -80,6 +84,7 @@ const HandoutsTab = lazy(loadHandoutsTab);
 const PointsWalletTab = lazy(loadPointsWalletTab);
 const StudentNotificationsTab = lazy(loadStudentNotificationsTab);
 const StudentProfileModal = lazy(loadStudentProfileModal);
+const HonorBoardSection = lazy(loadHonorBoardSection);
 
 const StudentTabFallback: React.FC<{ heightClass?: string }> = ({ heightClass = 'min-h-[260px]' }) => (
   <div className={`${heightClass} w-full rounded-2xl bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 flex items-center justify-center p-6`}>
@@ -103,6 +108,7 @@ interface StudentPortalProps {
   attachments: AttachmentFile[];
   rewards?: PointReward[];
   notifications?: PlatformNotification[];
+  honorBoard?: HonorBoardEntry[];
   siteConfig?: SiteConfig;
   cloudinaryConfig?: CloudinaryConfig;
   onBackToHome: () => void;
@@ -124,6 +130,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   attachments,
   rewards = [],
   notifications = [],
+  honorBoard = [],
   siteConfig,
   cloudinaryConfig,
   onBackToHome,
@@ -160,10 +167,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   }, [currentUser?.grade, isTeacher]);
 
   const [activeTab, setActiveTab] = useState<
-    'lectures' | 'quizzes' | 'files' | 'points' | 'notifications' | 'profile'
+    'lectures' | 'quizzes' | 'files' | 'points' | 'honor-board' | 'notifications' | 'profile'
   >('lectures');
   const lastTabBeforeProfileRef = React.useRef<
-    'lectures' | 'quizzes' | 'files' | 'points' | 'notifications'
+    'lectures' | 'quizzes' | 'files' | 'points' | 'honor-board' | 'notifications'
   >('lectures');
 
   useEffect(() => {
@@ -173,6 +180,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       setActiveTab('lectures');
     } else if (!featureFlags.enablePointsSystem && activeTab === 'points') {
       setActiveTab('lectures');
+    } else if (!featureFlags.enableHonorBoard && activeTab === 'honor-board') {
+      setActiveTab('lectures');
     } else if (!featureFlags.enableNotifications && activeTab === 'notifications') {
       setActiveTab('lectures');
     }
@@ -181,6 +190,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     featureFlags.enableQuizzes,
     featureFlags.enableHandouts,
     featureFlags.enablePointsSystem,
+    featureFlags.enableHonorBoard,
     featureFlags.enableNotifications,
   ]);
 
@@ -228,6 +238,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       loadHandoutsTab().catch(() => {});
       loadQuizRunner().catch(() => {});
       loadPointsWalletTab().catch(() => {});
+      loadHonorBoardSection().catch(() => {});
     };
     const w = window as unknown as {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
@@ -509,8 +520,24 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     }
   };
 
+  const isQuizCancelledForStudent = (quizId: string) =>
+    Boolean(currentUser?.cancelledQuizIds?.includes(quizId));
+
+  const isQuizCompletedForStudent = (quizId: string) =>
+    currentUser?.quizScores?.[quizId] !== undefined ||
+    Boolean(currentUser?.passedQuizIds?.includes(quizId));
+
+  const isQuizLockedForStudent = (quizId: string) =>
+    isQuizCancelledForStudent(quizId) || isQuizCompletedForStudent(quizId);
+
   const handleStartQuiz = (quiz: Quiz) => {
     if (!featureFlags.enableQuizzes) return;
+    if (isQuizLockedForStudent(quiz.id)) {
+      setActiveQuiz(quiz);
+      setQuizSubmitted(false);
+      setActiveTab('quizzes');
+      return;
+    }
     setActiveQuiz(quiz);
     setCurrentQuestionIndex(0);
     setSelectedAnswers({});
@@ -635,10 +662,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
   const nextTargetQuiz =
     (nextTargetLecture?.quizId
-      ? quizzes.find((q) => q.id === nextTargetLecture.quizId)
+      ? quizzes.find((q) => q.id === nextTargetLecture.quizId && !isQuizLockedForStudent(q.id))
       : null) ||
-    filteredQuizzes.find((q) => !currentUser?.passedQuizIds?.includes(q.id)) ||
-    filteredQuizzes[0] ||
+    filteredQuizzes.find((q) => !isQuizLockedForStudent(q.id)) ||
     null;
 
   if (!currentUser) {
@@ -813,18 +839,39 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 </button>
               )}
 
+              {featureFlags.enableHonorBoard && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('honor-board');
+                    setActiveQuiz(null);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  aria-label={lang === 'en' ? 'Honor Roll' : 'لوحة الشرف'}
+                  className={`lg:hidden flex min-h-[40px] min-w-[40px] px-2.5 py-1.5 text-xs font-bold rounded-xl border transition-colors items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    activeTab === 'honor-board'
+                      ? 'bg-amber-500 text-slate-950 border-amber-500'
+                      : 'bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900/60 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                  }`}
+                >
+                  <Trophy className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">{lang === 'en' ? 'Honor Roll' : 'لوحة الشرف'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={openProfilePage}
-                aria-label={lang === 'en' ? 'My Profile' : 'ملفي الشخصي'}
-                className={`hidden sm:flex min-h-[40px] px-3 py-1.5 text-xs font-bold rounded-xl border transition-colors items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                aria-label={lang === 'en' ? 'Profile & Grades' : 'ملفي ودرجاتي'}
+                className={`flex min-h-[40px] px-2.5 sm:px-3 py-1.5 text-xs font-bold rounded-xl border transition-colors items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                   activeTab === 'profile'
                     ? 'bg-teal-600 text-white border-teal-600'
                     : 'bg-slate-100 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/60 border-slate-200 dark:border-slate-700 hover:border-teal-300 text-slate-800 dark:text-slate-200'
                 }`}
               >
                 <User className={`w-4 h-4 ${activeTab === 'profile' ? 'text-white' : 'text-teal-600 dark:text-teal-400'}`} />
-                <span>{lang === 'en' ? 'Profile' : 'ملفي الشخصي'}</span>
+                <span className="sm:hidden">{lang === 'en' ? 'Grades' : 'درجاتي'}</span>
+                <span className="hidden sm:inline">{lang === 'en' ? 'Profile & Grades' : 'ملفي ودرجاتي'}</span>
               </button>
 
               {featureFlags.enablePointsSystem && (
@@ -1043,6 +1090,24 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               </button>
             )}
 
+            {featureFlags.enableHonorBoard && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('honor-board');
+                  setActiveQuiz(null);
+                }}
+                className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap flex items-center gap-2 cursor-pointer ${
+                  activeTab === 'honor-board'
+                    ? 'bg-white dark:bg-slate-800 text-amber-700 dark:text-amber-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Trophy className="w-4 h-4 text-amber-500" />
+                <span>{lang === 'en' ? 'Honor Roll' : 'لوحة الشرف'}</span>
+              </button>
+            )}
+
             {featureFlags.enableNotifications && (
               <button
                 type="button"
@@ -1065,6 +1130,19 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 )}
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={openProfilePage}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap flex items-center gap-2 cursor-pointer ${
+                activeTab === 'profile'
+                  ? 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-300 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <User className="w-4 h-4" />
+              <span>{lang === 'en' ? 'My Grades & Profile' : 'ملفي ودرجاتي'}</span>
+            </button>
           </div>
 
           {/* Teacher Grade Preview Switcher */}
@@ -1134,17 +1212,22 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     if (nextTargetQuiz) {
                       handleStartQuiz(nextTargetQuiz);
                     } else {
-                      setActiveTab('quizzes');
+                      openProfilePage();
                     }
                   }}
                   className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-400 hover-card-lift text-start flex flex-col justify-between gap-2 cursor-pointer"
                 >
                   <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                    <span>{lang === 'en' ? 'Quizzes Passed' : 'الاختبارات المجتازة'}</span>
+                    <span>{lang === 'en' ? 'Quizzes & GPA' : 'الاختبارات والمعدل'}</span>
                     <Award className="w-4 h-4 text-amber-500 shrink-0" />
                   </div>
-                  <div className="text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                    {passedQuizzesCount} / {filteredQuizzes.length}
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                      {passedQuizzesCount} / {filteredQuizzes.length}
+                    </span>
+                    <span className="text-xs font-mono font-bold tabular-nums text-teal-700 dark:text-teal-300">
+                      {studentCumulativeScore}%
+                    </span>
                   </div>
                 </button>
               )}
@@ -1822,7 +1905,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                 )}
                               </div>
 
-                              {prereq.prevQuiz && featureFlags.enableQuizzes && (
+                              {prereq.prevQuiz && featureFlags.enableQuizzes && (() => {
+                                const prevLocked = isQuizLockedForStudent(prereq.prevQuiz.id);
+                                return (
                                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
                                   <div className="flex items-center gap-2.5">
                                     {prereq.prevQuizPassed ? (
@@ -1841,6 +1926,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                           ? lang === 'en'
                                             ? `Passed (${currentUser?.quizScores?.[prereq.prevQuiz.id] || 100}%)`
                                             : `تم الاجتياز بنسبة ${currentUser?.quizScores?.[prereq.prevQuiz.id] || 100}%`
+                                          : prevLocked
+                                          ? lang === 'en'
+                                            ? 'Locked — waiting for Admin approval to retake'
+                                            : 'مقفل — بانتظار موافقة الأدمن لإعادة الامتحان'
                                           : lang === 'en'
                                           ? 'Quiz passing required'
                                           : 'مطلوب اجتياز الاختبار'}
@@ -1850,13 +1939,27 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                                   <button
                                     type="button"
-                                    onClick={() => handleStartQuiz(prereq.prevQuiz!)}
-                                    className="min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 cursor-pointer shrink-0"
+                                    disabled={prevLocked}
+                                    onClick={() => {
+                                      if (!prevLocked) handleStartQuiz(prereq.prevQuiz!);
+                                    }}
+                                    className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-bold shrink-0 ${
+                                      prevLocked
+                                        ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+                                        : 'text-slate-950 bg-amber-400 hover:bg-amber-300 cursor-pointer'
+                                    }`}
                                   >
-                                    {lang === 'en' ? 'Start Quiz' : 'بدء الاختبار'}
+                                    {prevLocked
+                                      ? lang === 'en'
+                                        ? 'Locked — Admin Approval'
+                                        : 'مقفل — بموافقة الأدمن'
+                                      : lang === 'en'
+                                      ? 'Start Quiz'
+                                      : 'بدء الاختبار'}
                                   </button>
                                 </div>
-                              )}
+                                );
+                              })()}
                             </div>
                           );
                         })()}
@@ -2297,7 +2400,21 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               </Suspense>
             )}
 
-            {/* 5. NOTIFICATIONS & ANNOUNCEMENTS TAB */}
+            {/* 5. HONOR BOARD TAB */}
+            {activeTab === 'honor-board' && !activeQuiz && featureFlags.enableHonorBoard && (
+              <Suspense fallback={<StudentTabFallback />}>
+                <HonorBoardSection
+                  variant="portal"
+                  entries={honorBoard}
+                  quizzes={quizzes}
+                  siteConfig={siteConfig}
+                  currentUser={currentUser}
+                  defaultGrade={selectedGrade}
+                />
+              </Suspense>
+            )}
+
+            {/* 6. NOTIFICATIONS & ANNOUNCEMENTS TAB */}
             {activeTab === 'notifications' && !activeQuiz && featureFlags.enableNotifications && (
               <Suspense fallback={<StudentTabFallback />}>
                 <StudentNotificationsTab
@@ -2316,7 +2433,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               </Suspense>
             )}
 
-            {/* 7. DEDICATED FULL-PAGE STUDENT PROFILE */}
+            {/* 7. DEDICATED FULL-PAGE STUDENT PROFILE & GRADES */}
             {activeTab === 'profile' && !activeQuiz && currentUser && (
               <Suspense fallback={<StudentTabFallback />}>
                 <StudentProfileModal
@@ -2327,6 +2444,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   cloudinaryConfig={cloudinaryConfig}
                   completedLecturesCount={completedLecturesCount}
                   passedQuizzesCount={passedQuizzesCount}
+                  filteredQuizzes={filteredQuizzes}
+                  filteredLectures={filteredLectures}
+                  gradeUnits={gradeUnits}
+                  onStartQuiz={(quiz) => handleStartQuiz(quiz)}
                   onSaveProfile={(updatedUser, nextCustom) => {
                     setCustomProfile(nextCustom);
                     if (updatedUser.grade) {

@@ -107,7 +107,7 @@ service cloud.firestore {
           'requireStudentApproval', 'allowPublicRegistration', 'allowGoogleAuth',
           'allowManualEmailAuth', 'enableQuizzes', 'enableExamAntiCheat',
           'enableHandouts', 'enablePointsSystem', 'enableNotifications',
-          'enableWhatsAppSupport', 'maintenanceMode'
+          'enableWhatsAppSupport', 'enableHonorBoard', 'maintenanceMode'
         ]) &&
         (!('requireStudentApproval' in flags) || flags.requireStudentApproval is bool) &&
         (!('allowPublicRegistration' in flags) || flags.allowPublicRegistration is bool) &&
@@ -119,6 +119,7 @@ service cloud.firestore {
         (!('enablePointsSystem' in flags) || flags.enablePointsSystem is bool) &&
         (!('enableNotifications' in flags) || flags.enableNotifications is bool) &&
         (!('enableWhatsAppSupport' in flags) || flags.enableWhatsAppSupport is bool) &&
+        (!('enableHonorBoard' in flags) || flags.enableHonorBoard is bool) &&
         (!('maintenanceMode' in flags) || flags.maintenanceMode is bool);
     }
 
@@ -452,6 +453,39 @@ service cloud.firestore {
         data.createdAtDate is string && data.createdAtDate.size() <= 50;
     }
 
+    function isHonorBoardStudentEligible(studentId) {
+      return !exists(/databases/$(database)/documents/students/$(studentId)) || (
+        isStudentDocActive(get(/databases/$(database)/documents/students/$(studentId)).data) &&
+        (!('role' in get(/databases/$(database)/documents/students/$(studentId)).data) ||
+          get(/databases/$(database)/documents/students/$(studentId)).data.role != 'teacher')
+      );
+    }
+
+    function isValidHonorBoardEntry(data, studentId) {
+      return data.keys().hasAll([
+          'id', 'name', 'grade', 'score', 'passedQuizzesCount',
+          'attemptedQuizzesCount', 'watchedLecturesCount', 'eligible',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'grade', 'governorate', 'avatarUrl', 'score',
+          'passedQuizzesCount', 'attemptedQuizzesCount', 'watchedLecturesCount',
+          'quizScores', 'eligible', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == studentId &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 200 &&
+        isValidGradeId(data.grade) &&
+        (!('governorate' in data) || data.governorate == null || (data.governorate is string && data.governorate.size() <= 150)) &&
+        (!('avatarUrl' in data) || data.avatarUrl == null || (data.avatarUrl is string && data.avatarUrl.size() <= 2000)) &&
+        data.score is number && data.score >= 0 && data.score <= 100 &&
+        data.passedQuizzesCount is number && data.passedQuizzesCount >= 0 && data.passedQuizzesCount <= 500 &&
+        data.attemptedQuizzesCount is number && data.attemptedQuizzesCount >= 0 && data.attemptedQuizzesCount <= 500 &&
+        data.watchedLecturesCount is number && data.watchedLecturesCount >= 0 && data.watchedLecturesCount <= 500 &&
+        (!('quizScores' in data) || data.quizScores == null || (data.quizScores is map && data.quizScores.size() <= 300)) &&
+        data.eligible is bool;
+    }
+
     // ==========================================
     // COLLECTION MATCH BLOCKS
     // ==========================================
@@ -756,6 +790,35 @@ service cloud.firestore {
         isValidCreatedAtOnUpdate() &&
         incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(alertId);
+    }
+
+    // Public Non-PII Honor Board (Student Rankings & Exam Scores visible to everyone)
+    match /honorBoard/{studentId} {
+      allow get: if isValidId(studentId) && (
+        isAdmin() ||
+        (isSignedIn() && request.auth.uid == studentId) ||
+        (resource != null && resource.data.eligible == true)
+      );
+      allow list: if isAdmin() || resource.data.eligible == true;
+      allow create: if isSignedIn() &&
+        isValidId(studentId) &&
+        isValidHonorBoardEntry(incoming(), studentId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (request.auth.uid == studentId && isHonorBoardStudentEligible(studentId))
+        );
+      allow update: if isSignedIn() &&
+        isValidId(studentId) &&
+        isValidHonorBoardEntry(incoming(), studentId) &&
+        isValidCreatedAtOnUpdate() &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (request.auth.uid == studentId && isHonorBoardStudentEligible(studentId))
+        );
+      allow delete: if isAdmin() && isValidId(studentId);
     }
   }
 }

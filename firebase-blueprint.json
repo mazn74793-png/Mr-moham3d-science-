@@ -48,7 +48,7 @@
         "feature3Desc": { "type": "string", "maxLength": 1000 },
         "feature4Title": { "type": "string", "maxLength": 200 },
         "feature4Desc": { "type": "string", "maxLength": 1000 },
-        "featureFlags": { "type": "object", "description": "Admin-controlled feature toggles (requireStudentApproval, allowPublicRegistration, allowGoogleAuth, allowManualEmailAuth, enableQuizzes, enableExamAntiCheat, enableHandouts, enablePointsSystem, enableNotifications, enableWhatsAppSupport, maintenanceMode)" },
+        "featureFlags": { "type": "object", "description": "Admin-controlled feature toggles (requireStudentApproval, allowPublicRegistration, allowGoogleAuth, allowManualEmailAuth, enableQuizzes, enableExamAntiCheat, enableHandouts, enablePointsSystem, enableNotifications, enableWhatsAppSupport, enableHonorBoard, maintenanceMode)" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["teacherName", "teacherTitle", "profileImageUrl", "updatedAt"]
@@ -304,6 +304,27 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "studentUid", "studentName", "quizId", "quizTitle", "violationCount", "maxViolations", "reasons", "actionTaken", "resolved", "createdAtDate", "createdAt", "updatedAt"]
+    },
+    "HonorBoardEntry": {
+      "title": "HonorBoardEntry",
+      "description": "Public non-PII academic leaderboard entry displaying student rankings, cumulative GPA score, per-quiz scores, and progress without private contact details.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 200 },
+        "grade": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "governorate": { "type": "string", "maxLength": 150 },
+        "avatarUrl": { "type": "string", "maxLength": 2000 },
+        "score": { "type": "number" },
+        "passedQuizzesCount": { "type": "number" },
+        "attemptedQuizzesCount": { "type": "number" },
+        "watchedLecturesCount": { "type": "number" },
+        "quizScores": { "type": "object" },
+        "eligible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "grade", "score", "passedQuizzesCount", "attemptedQuizzesCount", "watchedLecturesCount", "eligible", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -366,6 +387,10 @@
     "/examAlerts/{alertId}": {
       "schema": { "$ref": "#/entities/ExamSecurityAlert" },
       "description": "Exam anti-cheat violation alerts created during active exams and reviewed by admins."
+    },
+    "/honorBoard/{studentId}": {
+      "schema": { "$ref": "#/entities/HonorBoardEntry" },
+      "description": "Public non-PII academic Honor Roll showing ranked student exam scores and progress without exposing private contact PII."
     }
   }
 }

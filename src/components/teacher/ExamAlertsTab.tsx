@@ -144,6 +144,12 @@ export const ExamAlertsTab: React.FC<ExamAlertsTabProps> = ({
           const isQuizStillCancelled = Boolean(
             matchedStudent?.cancelledQuizIds?.includes(alert.quizId)
           );
+          const isQuizStillCompleted = Boolean(
+            matchedStudent &&
+              (matchedStudent.quizScores?.[alert.quizId] !== undefined ||
+                matchedStudent.passedQuizIds?.includes(alert.quizId))
+          );
+          const isQuizLockedForStudent = isQuizStillCancelled || isQuizStillCompleted;
 
           return (
             <div
@@ -221,7 +227,7 @@ export const ExamAlertsTab: React.FC<ExamAlertsTabProps> = ({
 
                 {/* Admin Quick Actions */}
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {matchedStudent && onAllowQuizRetake && (isCancelled || isQuizStillCancelled) && (
+                  {matchedStudent && onAllowQuizRetake && isQuizLockedForStudent ? (
                     <button
                       type="button"
                       disabled={busyId === alert.id}
@@ -232,7 +238,7 @@ export const ExamAlertsTab: React.FC<ExamAlertsTabProps> = ({
                           if (ok) {
                             showStatus(
                               'success',
-                              `تم السماح للطالب (${alert.studentName}) بإعادة امتحان «${alert.quizTitle}».`
+                              `تمت الموافقة وإعادة فتح امتحان «${alert.quizTitle}» للطالب (${alert.studentName}).`
                             );
                           } else {
                             showStatus(
@@ -248,9 +254,14 @@ export const ExamAlertsTab: React.FC<ExamAlertsTabProps> = ({
                       className="px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <Unlock className="w-3.5 h-3.5" />
-                      <span>السماح بإعادة الامتحان</span>
+                      <span>الموافقة على إعادة الامتحان</span>
                     </button>
-                  )}
+                  ) : matchedStudent && isCancelled && alert.resolved ? (
+                    <span className="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>تمت الموافقة والفتح</span>
+                    </span>
+                  ) : null}
 
                   {matchedStudent && onBlockToggleStudent && (
                     <button

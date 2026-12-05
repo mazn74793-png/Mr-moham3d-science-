@@ -171,3 +171,18 @@ export interface PlatformNotification {
   ctaTab?: NotificationCtaTab;
 }
 
+export interface HonorBoardEntry {
+  id: string;
+  name: string;
+  grade: GradeLevel;
+  governorate?: string;
+  avatarUrl?: string;
+  score: number;
+  passedQuizzesCount: number;
+  attemptedQuizzesCount: number;
+  watchedLecturesCount: number;
+  quizScores?: Record<string, number>;
+  eligible: boolean;
+}
+
+

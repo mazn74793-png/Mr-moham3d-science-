@@ -16,6 +16,7 @@ import {
   RefreshCw,
   PictureInPicture2,
   Gauge,
+  Lock,
 } from 'lucide-react';
 import { Lecture, UserProfile } from '../types';
 import { useLanguage } from '../context/LanguageContext';
@@ -1010,18 +1011,51 @@ export const SecureVideoPlayer: React.FC<SecureVideoPlayerProps> = ({
             </span>
           </button>
 
-          {lecture.quizId && (
-            <button
-              type="button"
-              onClick={() => onTakeQuiz?.(lecture.quizId)}
-              className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 transition-colors flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98]"
-            >
-              <Award className="w-4 h-4 shrink-0" />
-              <span className="whitespace-nowrap">
-                {isEn ? 'Take Session Quiz' : 'حل كويز الحصة'}
-              </span>
-            </button>
-          )}
+          {lecture.quizId && (() => {
+            const isLectureQuizCancelled = Boolean(
+              currentUser?.cancelledQuizIds?.includes(lecture.quizId)
+            );
+            const isLectureQuizCompleted = Boolean(
+              currentUser?.quizScores?.[lecture.quizId] !== undefined ||
+                currentUser?.passedQuizIds?.includes(lecture.quizId)
+            );
+            const isLectureQuizLocked = isLectureQuizCancelled || isLectureQuizCompleted;
+            return (
+              <button
+                type="button"
+                disabled={isLectureQuizLocked}
+                onClick={() => {
+                  if (!isLectureQuizLocked) onTakeQuiz?.(lecture.quizId);
+                }}
+                className={`flex-1 sm:flex-initial min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-colors flex items-center justify-center gap-2 ${
+                  isLectureQuizCancelled
+                    ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 cursor-not-allowed'
+                    : isLectureQuizCompleted
+                    ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 cursor-not-allowed'
+                    : 'text-slate-950 bg-amber-400 hover:bg-amber-300 cursor-pointer active:scale-[0.98]'
+                }`}
+              >
+                {isLectureQuizLocked ? (
+                  <Lock className="w-4 h-4 shrink-0" />
+                ) : (
+                  <Award className="w-4 h-4 shrink-0" />
+                )}
+                <span className="whitespace-nowrap">
+                  {isLectureQuizCancelled
+                    ? isEn
+                      ? 'Quiz Locked (Admin Approval)'
+                      : 'الكويز مقفل (بانتظار الأدمن)'
+                    : isLectureQuizCompleted
+                    ? isEn
+                      ? 'Quiz Completed (Locked)'
+                      : 'تم حل الكويز (بموافقة الأدمن)'
+                    : isEn
+                    ? 'Take Session Quiz'
+                    : 'حل كويز الحصة'}
+                </span>
+              </button>
+            );
+          })()}
         </div>
       </div>
     </div>

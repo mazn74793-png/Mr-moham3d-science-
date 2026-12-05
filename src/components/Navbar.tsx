@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { 
   Moon, Sun, GraduationCap, LayoutDashboard, LogOut, Menu, X, 
-  Shield, Globe, Sparkles, ChevronRight, ChevronLeft, Home, BookOpen, Layers, LogIn
+  Shield, Globe, Sparkles, ChevronRight, ChevronLeft, Home, BookOpen, Layers, LogIn, Trophy
 } from 'lucide-react';
 import { UserProfile } from '../types';
 import { SiteConfig, getResolvedFeatureFlags } from '../types/siteConfig';
@@ -135,6 +135,16 @@ export const Navbar: React.FC<NavbarProps> = ({
             <Layers className="w-4 h-4" />
             <span>{t('nav.curriculum')}</span>
           </button>
+
+          {featureFlags.enableHonorBoard && (
+            <button
+              onClick={() => handleSectionClick('honor-board')}
+              className="transition-colors hover:text-amber-600 dark:hover:text-amber-400 whitespace-nowrap cursor-pointer flex items-center gap-1.5"
+            >
+              <Trophy className="w-4 h-4 text-amber-500" />
+              <span>{t('nav.honorBoard')}</span>
+            </button>
+          )}
 
           {/* Quick switcher buttons to student LMS or teacher dashboard */}
           <button
@@ -324,6 +334,19 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
               <ChevronIcon className="w-4 h-4 text-slate-400" />
             </button>
+
+            {featureFlags.enableHonorBoard && (
+              <button
+                onClick={() => handleSectionClick('honor-board')}
+                className="w-full text-start px-3.5 py-3 text-sm font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors flex items-center justify-between cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Trophy className="w-4 h-4 text-amber-500" />
+                  <span>{t('nav.honorBoard')}</span>
+                </div>
+                <ChevronIcon className="w-4 h-4 text-slate-400" />
+              </button>
+            )}
           </div>
 
           <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
